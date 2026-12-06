@@ -83,10 +83,10 @@ function genRound(){
   const {P,O,G,L}=stats(),dbl=S.mode=='d',rn=S.rounds.length+1;
   const pres=S.players.filter(p=>p.e&&p.on),ids=new Set(pres.map(p=>p.id));
   const used=new Set(),units=[];
-  if(dbl)for(const f of S.fixed){
-    if((f.from||1)<=rn&&(f.until==null||rn<=f.until)&&ids.has(f.a)&&ids.has(f.b)&&!used.has(f.a)&&!used.has(f.b)){
-      used.add(f.a);used.add(f.b);units.push({m:[f.a,f.b],fx:1});
-    }
+  if(dbl){
+    const cand=S.fixed.filter(f=>ids.has(f.a)&&ids.has(f.b)).map(f=>({f,c:P[kk(f.a,f.b)]||0,g:((G[f.a]||0)+(G[f.b]||0))/2,r:Math.random()}));
+    cand.sort((x,y)=>x.c-y.c||x.g-y.g||x.r-y.r);
+    for(const {f} of cand)if(!used.has(f.a)&&!used.has(f.b)){used.add(f.a);used.add(f.b);units.push({m:[f.a,f.b],fx:1})}
   }
   for(const p of pres)if(!used.has(p.id))units.push({m:[p.id],fx:0});
   for(const u of units){
@@ -231,19 +231,12 @@ function renderPL(){
 }
 
 function addF(){
-  const fr=Math.max(1,+$('#ff').value||1);
-  if(!$('#fe').checked&&!$('#fu').value)return msg('何戦目までか入力してください');
-  const a=+$('#fa').value,b=+$('#fb').value,u=$('#fe').checked?'':$('#fu').value;
-  const to=$('#fe').checked?null:+$('#fu').value;
-  if(to!=null&&to<fr)return msg('終わりの戦は、始まりの戦以降にしてください');
-  if(!a||!b||a==b)return msg('異なる2人を選んでください');
-  if(S.fixed.some(f=>[f.a,f.b].some(x=>x==a||x==b)&&(f.from||1)<=(to==null?1e9:to)&&fr<=(f.until==null?1e9:f.until)))return msg('その期間は、すでに別の固定ペアに入っている人がいます');
-  S.fixed.push({a,b,from:fr,until:to});after();save();render();
+  const a=+$('#fa').value,b=+$('#fb').value;
+  if(!a||!b)return msg('2人を選んでください');
+  if(a==b)return msg('異なる2人を選んでください');
+  if(S.fixed.some(f=>(f.a==a&&f.b==b)||(f.a==b&&f.b==a)))return msg('そのペアは、すでに登録されています');
+  S.fixed.push({a,b});after();save();render();
 }
-function setU(i,v){S.fixed[i].until=v?+v:null;after();save();render()}
-function relF(i){S.fixed[i].until=S.cur+1;after();save();render()}
-function setFrom(i,v){S.fixed[i].from=Math.max(1,+v||1);after();save();render()}
-function setUn(i,on){S.fixed[i].until=on?null:Math.max(S.fixed[i].from||1,S.cur+1);after();save();render()}
 function resetR(){ask('対戦表をすべて消去します。よろしいですか？',()=>{S.rounds=[];S.cur=0;sel=null;save();render()},'消去する')}
 function newSession(){
   ask('新しい練習会を始めます。エントリー・対戦表・固定ペアを消去します（名簿は残ります）。よろしいですか？',()=>{
@@ -278,14 +271,15 @@ function render(){
   const seg=(k,ls)=>`<div class="seg">${ls.map((l,i)=>`<button class="${S[k]==i?'on':''}" onclick="S.${k}=${i};applyView();save();render()">${l}</button>`).join('')}</div>`;
   const v2=()=>{
     const opts=S.players.filter(p=>p.e).map(p=>`<option value="${p.id}">${esc(p.n)}</option>`).join('');
+    const stP=stats(S.cur+1).P;
     return `<div class="card"><b>形式とコート数</b><div class="seg"><button class="${S.mode=='d'?'on':''}" onclick="S.mode='d';save();render()">ダブルス</button><button class="${S.mode=='s'?'on':''}" onclick="S.mode='s';save();render()">シングルス</button></div>
     <label>コート数 <input type="number" min="1" max="64" style="width:4em" value="${S.courts}" onchange="S.courts=Math.max(1,+this.value||1);save();render()"></label>
     <span class="mu">1回に出場できるのは${S.courts*(S.mode=='d'?4:2)}人まで。超えた人は休憩になります</span></div>
     
     
-    <div class="card"><b>固定ペア（ダブルス）</b><div class="row"><select id="fa">${opts}</select><select id="fb">${opts}</select></div>
-    <label>第<input id="ff" type="number" min="1" value="1" style="width:4em">戦から</label><label><input type="checkbox" id="fe" checked onchange="$('#fu').disabled=this.checked"> ずっと</label><label>第<input id="fu" type="number" min="1" style="width:4em" disabled>戦まで</label><span class="mu">同じ人が別の人とも組む場合は、期間をずらして、ペアを追加してください</span><button class="pri" onclick="addF()">固定ペアを追加</button>`+
-    S.fixed.map((f,i)=>{const done=f.until!=null&&S.cur+1>f.until,act=!done&&(f.from||1)<=S.cur+1;return `<div class="pl${done?' off':''}"><span>${n(f.a)} &amp; ${n(f.b)}${done?'（終了）':act?'':'（予定）'}</span><label>第<input type="number" min="1" style="width:3.5em" value="${f.from||1}" onchange="setFrom(${i},this.value)">戦から</label><label><input type="checkbox" ${f.until==null?'checked':''} onchange="setUn(${i},this.checked)">ずっと</label><label>第<input type="number" min="1" style="width:3.5em" ${f.until==null?'disabled':''} value="${f.until==null?'':f.until}" onchange="setU(${i},this.value)">戦まで</label>${act&&(f.until==null||f.until>S.cur+1)?`<button class="sm" onclick="relF(${i})">今すぐ解除</button>`:''}<button class="sm" onclick="S.fixed.splice(${i},1);after();save();render()">×</button></div>`}).join('')+`</div>
+    <div class="card"><b>固定ペア（ダブルス）</b><div class="row"><select id="fa"><option value="">選択</option>${opts}</select><select id="fb"><option value="">選択</option>${opts}</select></div>
+    <span class="mu">同じ人が複数の人と組む場合は、「AさんとB」「AさんとC」のように、ペアを追加してください。ペアごとの試合数が、均等になるように使います</span><button class="pri" onclick="addF()">固定ペアを追加</button>`+
+    S.fixed.map((f,i)=>`<div class="pl"><span>${n(f.a)} &amp; ${n(f.b)}</span><span class="mu">ペアで${stP[kk(f.a,f.b)]||0}試合</span><button class="sm" onclick="S.fixed.splice(${i},1);after();save();render()">削除</button></div>`).join('')+`</div>
     <div class="card"><b>表示</b><span class="mu">文字の大きさ</span>${seg('fs',['標準','大','特大'])}<span class="mu">文字の太さ</span>${seg('fw',['標準','太い','とても太い'])}</div>
     <div class="card"><button onclick="resetR()">対戦表をすべて消去</button><button onclick="newSession()">新しい練習会を始める（リセット）</button></div>`;
   };
