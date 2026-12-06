@@ -26,11 +26,13 @@ button.sm{padding:3px 9px;font-size:13px}
 .pl label{flex:1}
 .seg{display:flex;gap:6px}.seg button{flex:1}
 textarea{width:100%;box-sizing:border-box}
+.rn{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}.rn button{min-width:42px;padding:6px 8px}.rn button.dn{opacity:.55}
+button:disabled{opacity:.4}summary{cursor:pointer;padding:4px 0}
 </style></head>
 <body><div id="app"></div>
 <script>
 const $=s=>document.querySelector(s);
-let S={players:[],fixed:[],rounds:[],courts:6,mode:'d',nid:1},tab=0,sel=null,arm=null;
+let S={players:[],fixed:[],rounds:[],courts:6,mode:'d',nid:1,cur:0,bn:20},tab=0,sel=null,arm=null,dopen=false;
 try{const t=localStorage.getItem('pbdraw');if(t)S=Object.assign(S,JSON.parse(t))}catch(e){}
 S.players.forEach(p=>{if(p.e===undefined)p.e=true});
 let q='';
@@ -41,9 +43,9 @@ const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=rnd(i+1);[a[i],a[j]]=[a[
 const kk=(a,b)=>a<b?a+'_'+b:b+'_'+a;
 const arr=(r,m,s)=>m<0?S.rounds[r].rest:S.rounds[r].m[m][s];
 
-function stats(){
+function stats(n=S.rounds.length){
   const P={},O={},G={},R={},L={};
-  S.rounds.forEach((r,ri)=>{
+  S.rounds.slice(0,n).forEach((r,ri)=>{
     for(const m of r.m){
       for(const t of [m.a,m.b]){
         for(const x of t){G[x]=(G[x]||0)+1;L[x]=ri+1}
@@ -56,7 +58,7 @@ function stats(){
   return{P,O,G,R,L};
 }
 
-function gen(){
+function genRound(){
   const {P,O,G,L}=stats(),dbl=S.mode=='d',rn=S.rounds.length+1;
   const pres=S.players.filter(p=>p.e&&p.on),ids=new Set(pres.map(p=>p.id));
   const used=new Set(),units=[];
@@ -73,7 +75,7 @@ function gen(){
   }
   units.sort((a,b)=>a.g-b.g||a.l-b.l||a.r-b.r);
   const unit=dbl?4:2,cap=Math.min(S.courts*unit,Math.floor(pres.length/unit)*unit);
-  if(cap<=0){alert('参加者が足りません');return}
+  if(cap<=0){alert('参加者が足りません');return false}
   const ch=[];let t=0;
   for(const u of units)if(t+u.m.length<=cap){ch.push(u);t+=u.m.length}
   while(t%unit){
@@ -112,9 +114,23 @@ function gen(){
   }
   const m=[];
   for(let i=0;i<teams.length;i+=2)m.push({a:teams[i].p,b:teams[i+1].p});
-  S.rounds.push({m,rest});sel=null;save();render();
+  S.rounds.push({m,rest});return true;
 }
 
+function gen(n){
+  n=Math.max(1,Math.min(100,+n||1));S.bn=n;
+  for(let i=0;i<n;i++)if(!genRound())break;
+  S.cur=Math.max(0,Math.min(S.cur,S.rounds.length-1));sel=null;save();render();
+}
+function after(){
+  const T=S.rounds.length,k=S.cur+1;
+  if(T<=k)return;
+  S.rounds.length=k;
+  for(let i=k;i<T;i++)if(!genRound())break;
+  sel=null;
+}
+function goR(i){S.cur=Math.max(0,Math.min(S.rounds.length-1,i));sel=null;save();render()}
+function redo(){after();save();render()}
 function pick(r,m,s,i){
   if(sel&&sel.r==r){
     if(!(sel.m==m&&sel.s==s&&sel.i==i)){
@@ -125,7 +141,7 @@ function pick(r,m,s,i){
   }else sel={r,m,s,i};
   render();
 }
-function delRound(i){S.rounds.splice(i,1);sel=null;save();render()}
+function delRound(i){S.rounds.splice(i,1);S.cur=Math.max(0,Math.min(S.cur,S.rounds.length-1));sel=null;save();render()}
 function addP(){
   const el=$('#pn'),v=el.value.trim();
   if(v&&S.players.length<256){S.players.push({id:S.nid++,n:v,on:true,e:false});save()}
@@ -136,8 +152,8 @@ function addBulk(){
   for(const v of ls)if(S.players.length<256)S.players.push({id:S.nid++,n:v,on:true,e:false});
   save();render();
 }
-function tog(id){const p=S.players.find(p=>p.id==id);p.on=!p.on;save();renderEL()}
-function allOn(v){S.players.forEach(p=>{if(p.e)p.on=!!v});save();renderEL()}
+function tog(id){const p=S.players.find(p=>p.id==id);p.on=!p.on;after();save();renderEL()}
+function allOn(v){S.players.forEach(p=>{if(p.e)p.on=!!v});after();save();renderEL()}
 function delP(id){
   if(arm=='p'+id){
     S.players=S.players.filter(p=>p.id!=id);
@@ -149,11 +165,12 @@ const norm=s=>s.replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96))
 function ent(id){
   const p=S.players.find(p=>p.id==id);
   if(p.e&&p.g)S.players=S.players.filter(x=>x!=p);else{p.e=!p.e;p.on=true}
+  after();
   save();renderEL();
 }
 function entAll(){
   const k=norm(q);
-  S.players.forEach(p=>{if(!p.g&&norm(p.n).includes(k)){p.e=true;p.on=true}});
+  S.players.forEach(p=>{if(!p.g&&norm(p.n).includes(k)){p.e=true;p.on=true}});after();
   save();renderEL();
 }
 function addSpot(){
@@ -163,33 +180,33 @@ function addSpot(){
   if(ex){ex.e=true;ex.on=true}
   else if(S.players.length>=256)return alert('256人までです');
   else S.players.push({id:S.nid++,n:v,on:true,e:true,g:!reg});
-  save();$('#sn').value='';renderEL();$('#sn').focus();
+  after();save();$('#sn').value='';renderEL();$('#sn').focus();
 }
 function regG(id){S.players.find(p=>p.id==id).g=false;save();renderEL()}
 function newSession(){
   if(arm!='n'){arm='n';render();return}
   S.players=S.players.filter(p=>!p.g);
   S.players.forEach(p=>{p.e=false;p.on=true});
-  S.fixed=[];S.rounds=[];arm=null;sel=null;q='';save();render();
+  S.fixed=[];S.rounds=[];S.cur=0;arm=null;sel=null;q='';save();render();
 }
 function renderEL(){
   const el=$('#elist');if(!el)return render();
-  const k=norm(q),ps=S.players,E=ps.filter(p=>p.e),m=ps.filter(p=>!p.g&&norm(p.n).includes(k)),st=stats();
+  const k=norm(q),ps=S.players,E=ps.filter(p=>p.e),m=ps.filter(p=>!p.g&&norm(p.n).includes(k)),st=stats(S.cur+1);
   el.innerHTML=`<div class="row"><b>名簿 ${m.length}人を表示</b><button class="sm" onclick="entAll()">表示中を全員エントリー</button></div>`+(m.map(p=>`<div class="pl${p.e?'':' off'}"><label><input type="checkbox" ${p.e?'checked':''} onchange="ent(${p.id})"> ${esc(p.n)}</label></div>`).join('')||'<span class="mu">該当なし。下のスポット参加から追加できます</span>');
   $('#plist').innerHTML=`<div class="row"><b>エントリー ${E.length}人（参加中 ${E.filter(p=>p.on).length}人）</b><span><button class="sm" onclick="allOn(1)">全員参加</button> <button class="sm" onclick="allOn(0)">全員帰宅</button></span></div><span class="mu">チェックを外すと帰宅扱いで、次の対戦表から除外されます</span>`+E.map(p=>`<div class="pl${p.on?'':' off'}"><label><input type="checkbox" ${p.on?'checked':''} onchange="tog(${p.id})"> ${esc(p.n)}${p.g?' <span class="mu">（スポット）</span>':''}</label><span class="mu">${st.G[p.id]||0}試合・休${st.R[p.id]||0}</span>${p.g?`<button class="sm" onclick="regG(${p.id})">名簿に登録</button>`:''}<button class="sm" onclick="ent(${p.id})">外す</button></div>`).join('');
 }
 function addF(){
   if(!$('#fe').checked&&!$('#fu').value)return alert('何戦目までか入力してください');
   const a=+$('#fa').value,b=+$('#fb').value,u=$('#fe').checked?'':$('#fu').value;
-  const act=f=>f.until==null||S.rounds.length+1<=f.until;
+  const act=f=>f.until==null||S.cur+1<=f.until;
   if(!a||!b||a==b)return alert('異なる2人を選んでください');
   if(S.fixed.some(f=>act(f)&&[f.a,f.b].some(x=>x==a||x==b)))return alert('すでに固定ペアに入っている人がいます');
-  S.fixed.push({a,b,until:u?+u:null});save();render();
+  S.fixed.push({a,b,until:u?+u:null});after();save();render();
 }
-function setU(i,v){S.fixed[i].until=v?+v:null;save();render()}
-function relF(i){S.fixed[i].until=S.rounds.length;save();render()}
+function setU(i,v){S.fixed[i].until=v?+v:null;after();save();render()}
+function relF(i){S.fixed[i].until=S.cur+1;after();save();render()}
 function resetR(){
-  if(arm=='r'){S.rounds=[];arm=null;sel=null;save()}else arm='r';
+  if(arm=='r'){S.rounds=[];S.cur=0;arm=null;sel=null;save()}else arm='r';
   render();
 }
 
@@ -197,14 +214,23 @@ function render(){
   const pm=new Map(S.players.map(p=>[p.id,p])),n=id=>esc(pm.has(id)?pm.get(id).n:'?'),st=stats();
   const chip=(r,m,s,i,x)=>`<button class="chip${sel&&sel.r==r&&sel.m==m&&sel.s==s&&sel.i==i?' sel':''}" onclick="pick(${r},${m},'${s}',${i})">${n(x)}</button>`;
   const side=(r,m,s,a)=>`<div class="side">${a.map((x,i)=>chip(r,m,s,i,x)).join('')}</div>`;
+  const pager=()=>{
+    const T=S.rounds.length;if(!T)return '';
+    return `<div class="card"><div class="row"><button onclick="goR(${S.cur-1})"${S.cur?'':' disabled'}>◀ 前</button><b style="font-size:18px">第${S.cur+1}戦 <span class="mu">/ 全${T}戦</span></b><button onclick="goR(${S.cur+1})"${S.cur<T-1?'':' disabled'}>次 ▶</button></div><div class="rn">${S.rounds.map((_,i)=>`<button class="${i==S.cur?'on':i<S.cur?'dn':''}" onclick="goR(${i})">${i+1}</button>`).join('')}</div></div>`;
+  };
+  const ctl=()=>{
+    if(!S.rounds.length)return '';
+    const E=S.players.filter(p=>p.e),more=S.cur<S.rounds.length-1;
+    return `<div class="card">${more?`<button class="sm" onclick="redo()">第${S.cur+2}戦以降を作り直す</button>`:''}<details ${dopen?'open':''} ontoggle="dopen=this.open"><summary>帰宅・参加の切り替え${more?`（第${S.cur+2}戦以降を作り直します）`:''}</summary>${E.map(p=>`<div class="pl${p.on?'':' off'}"><label><input type="checkbox" ${p.on?'checked':''} onchange="tog(${p.id})"> ${esc(p.n)}</label></div>`).join('')}</details></div>`;
+  };
   const v0=()=>{
     const c=S.players.filter(p=>p.e&&p.on).length;
     return `<div class="card"><div class="row"><b>参加中 ${c}人</b><span class="mu">${S.mode=='d'?'ダブルス':'シングルス'}・${S.courts}コート</span></div>
-    <button class="pri" onclick="gen()">第${S.rounds.length+1}戦を作成</button>
+    <div class="row"><label>作成する戦数 <input type="number" id="bn" min="1" max="100" style="width:5em" value="${S.bn}"></label><button class="pri" onclick="gen($('#bn').value)">${S.rounds.length?'さらに追加':'一括作成'}</button></div>
     <span class="mu">名前を2回タップすると入れ替えできます（コート間・休憩との入れ替えも可）</span></div>`+
-    S.rounds.map((r,ri)=>({r,ri})).reverse().map(({r,ri})=>`<div class="card"><div class="row"><b>第${ri+1}戦</b><button class="sm" onclick="delRound(${ri})">削除</button></div>`+
+    pager()+(S.rounds.length?(({r,ri})=>`<div class="card"><div class="row"><b>第${ri+1}戦</b><button class="sm" onclick="delRound(${ri})">この戦を削除</button></div>`+
       r.m.map((m,mi)=>`<div class="court"><span class="cn">${mi+1}</span>${side(ri,mi,'a',m.a)}<span class="vs">vs</span>${side(ri,mi,'b',m.b)}</div>`).join('')+
-      (r.rest.length?`<div class="rest"><span class="mu">休憩</span>${r.rest.map((x,i)=>chip(ri,-1,'a',i,x)).join('')}</div>`:'')+`</div>`).join('');
+      (r.rest.length?`<div class="rest"><span class="mu">休憩</span>${r.rest.map((x,i)=>chip(ri,-1,'a',i,x)).join('')}</div>`:'')+`</div>`)({r:S.rounds[S.cur],ri:S.cur}):'')+ctl();
   };
   const ve=()=>`<div class="card"><input id="qs" placeholder="名前で検索" value="${esc(q)}" oninput="q=this.value;renderEL()"><div id="elist"></div></div>
     <div class="card"><b>スポット参加（名簿にない人）</b><div class="row"><input id="sn" placeholder="名前" onkeydown="if(event.key=='Enter')addSpot()"><button class="pri" onclick="addSpot()">追加</button></div><label><input type="checkbox" id="sr"> 名簿に登録する</label></div>
@@ -222,11 +248,14 @@ function render(){
     <span class="mu">1回に出場できるのは${S.courts*(S.mode=='d'?4:2)}人まで。超えた人は休憩になります</span></div>
     <div class="card"><b>固定ペア（ダブルス）</b><div class="row"><select id="fa">${opts}</select><select id="fb">${opts}</select></div>
     <label><input type="checkbox" id="fe" checked onchange="$('#fu').disabled=this.checked"> ずっと固定</label><label>期間を区切る場合：第<input id="fu" type="number" min="1" style="width:4.5em" disabled>戦まで</label><button class="pri" onclick="addF()">固定ペアを追加</button>`+
-    S.fixed.map((f,i)=>{const on=f.until==null||S.rounds.length+1<=f.until;return `<div class="pl${on?'':' off'}"><span>${n(f.a)} &amp; ${n(f.b)}${on?'':'（解除済）'}</span><label><input type="checkbox" ${f.until==null?'checked':''} onchange="setU(${i},this.checked?'':${S.rounds.length+1})">ずっと</label><label>第<input type="number" min="1" style="width:4em" ${f.until==null?'disabled':''} value="${f.until==null?'':f.until}" onchange="setU(${i},this.value)">戦まで</label><button class="sm" onclick="relF(${i})">今すぐ解除</button><button class="sm" onclick="S.fixed.splice(${i},1);save();render()">×</button></div>`}).join('')+`</div>
+    S.fixed.map((f,i)=>{const on=f.until==null||S.cur+1<=f.until;return `<div class="pl${on?'':' off'}"><span>${n(f.a)} &amp; ${n(f.b)}${on?'':'（解除済）'}</span><label><input type="checkbox" ${f.until==null?'checked':''} onchange="setU(${i},this.checked?'':${S.cur+1})">ずっと</label><label>第<input type="number" min="1" style="width:4em" ${f.until==null?'disabled':''} value="${f.until==null?'':f.until}" onchange="setU(${i},this.value)">戦まで</label><button class="sm" onclick="relF(${i})">今すぐ解除</button><button class="sm" onclick="S.fixed.splice(${i},1);after();save();render()">×</button></div>`}).join('')+`</div>
     <div class="card"><button class="sm" onclick="resetR()">${arm=='r'?'本当に全対戦表を消去':'対戦表をすべて消去'}</button></div>`;
   };
+  const ps=($('.rn')||{}).scrollLeft||0;
   $('#app').innerHTML=`<div class="tabs">`+['対戦表','エントリー','名簿','設定・固定'].map((t,i)=>`<button class="${tab==i?'on':''}" onclick="tab=${i};arm=null;render()">${t}</button>`).join('')+`</div>`+[v0,ve,v1,v2][tab]();
   if(tab==1)renderEL();
+  const rn=$('.rn'),on=rn&&rn.querySelector('.on');
+  if(on){rn.scrollLeft=ps;rn.scrollTo({left:ps+on.getBoundingClientRect().left-rn.getBoundingClientRect().left-(rn.clientWidth-on.offsetWidth)/2,behavior:'smooth'})}
 }
 render();
 </script></body></html>
