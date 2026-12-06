@@ -32,7 +32,7 @@ button:disabled{opacity:.4}summary{cursor:pointer;padding:4px 0}
 <body><div id="app"></div>
 <script>
 const $=s=>document.querySelector(s);
-let S={players:[],fixed:[],rounds:[],courts:6,mode:'d',nid:1,cur:0,bn:20},tab=0,sel=null,arm=null,dopen=false;
+let S={players:[],fixed:[],rounds:[],courts:6,mode:'d',nid:1,cur:0,bn:20,auto:false},tab=0,sel=null,arm=null,dopen=false;
 try{const t=localStorage.getItem('pbdraw');if(t)S=Object.assign(S,JSON.parse(t))}catch(e){}
 S.players.forEach(p=>{if(p.e===undefined)p.e=true});
 let q='';
@@ -122,8 +122,8 @@ function gen(n){
   for(let i=0;i<n;i++)if(!genRound())break;
   S.cur=Math.max(0,Math.min(S.cur,S.rounds.length-1));sel=null;save();render();
 }
-function after(){
-  const T=S.rounds.length,k=S.cur+1;
+function after(k=S.cur+1){
+  const T=S.rounds.length;
   if(T<=k)return;
   S.rounds.length=k;
   for(let i=k;i<T;i++)if(!genRound())break;
@@ -135,13 +135,13 @@ function pick(r,m,s,i){
   if(sel&&sel.r==r){
     if(!(sel.m==m&&sel.s==s&&sel.i==i)){
       const A=arr(r,sel.m,sel.s),B=arr(r,m,s);
-      [A[sel.i],B[i]]=[B[i],A[i]];save();
+      const x=A[sel.i];A[sel.i]=B[i];B[i]=x;if(S.auto)after(r+1);save();
     }
     sel=null;
   }else sel={r,m,s,i};
   render();
 }
-function delRound(i){S.rounds.splice(i,1);S.cur=Math.max(0,Math.min(S.cur,S.rounds.length-1));sel=null;save();render()}
+function delRound(i){S.rounds.splice(i,1);if(S.auto)after(i);S.cur=Math.max(0,Math.min(S.cur,S.rounds.length-1));sel=null;save();render()}
 function addP(){
   const el=$('#pn'),v=el.value.trim();
   if(v&&S.players.length<256){S.players.push({id:S.nid++,n:v,on:true,e:false});save()}
@@ -228,7 +228,7 @@ function render(){
     return `<div class="card"><div class="row"><b>参加中 ${c}人</b><span class="mu">${S.mode=='d'?'ダブルス':'シングルス'}・${S.courts}コート</span></div>
     <div class="row"><label>作成する戦数 <input type="number" id="bn" min="1" max="100" style="width:5em" value="${S.bn}"></label><button class="pri" onclick="gen($('#bn').value)">${S.rounds.length?'さらに追加':'一括作成'}</button></div>
     <span class="mu">名前を2回タップすると入れ替えできます（コート間・休憩との入れ替えも可）</span></div>`+
-    pager()+(S.rounds.length?(({r,ri})=>`<div class="card"><div class="row"><b>第${ri+1}戦</b><button class="sm" onclick="delRound(${ri})">この戦を削除</button></div>`+
+    pager()+(S.rounds.length?(({r,ri})=>`<div class="card"><div class="row"><b>第${ri+1}戦</b><button class="sm" onclick="delRound(${ri})">この対戦を削除</button></div>`+
       r.m.map((m,mi)=>`<div class="court"><span class="cn">${mi+1}</span>${side(ri,mi,'a',m.a)}<span class="vs">vs</span>${side(ri,mi,'b',m.b)}</div>`).join('')+
       (r.rest.length?`<div class="rest"><span class="mu">休憩</span>${r.rest.map((x,i)=>chip(ri,-1,'a',i,x)).join('')}</div>`:'')+`</div>`)({r:S.rounds[S.cur],ri:S.cur}):'')+ctl();
   };
@@ -246,6 +246,7 @@ function render(){
     return `<div class="card"><b>形式とコート数</b><div class="seg"><button class="${S.mode=='d'?'on':''}" onclick="S.mode='d';save();render()">ダブルス</button><button class="${S.mode=='s'?'on':''}" onclick="S.mode='s';save();render()">シングルス</button></div>
     <label>コート数 <input type="number" min="1" max="64" style="width:5em" value="${S.courts}" onchange="S.courts=Math.max(1,+this.value||1);save();render()"></label>
     <span class="mu">1回に出場できるのは${S.courts*(S.mode=='d'?4:2)}人まで。超えた人は休憩になります</span></div>
+    <div class="card"><label><input type="checkbox" ${S.auto?'checked':''} onchange="S.auto=this.checked;save();render()"> 入れ替え・対戦削除のあと、次以降の対戦を自動で作り直す</label><span class="mu">オンにすると、変更を踏まえて次以降が作り直されます。次以降に手動で入れ替えていた内容は消えます</span></div>
     <div class="card"><b>固定ペア（ダブルス）</b><div class="row"><select id="fa">${opts}</select><select id="fb">${opts}</select></div>
     <label><input type="checkbox" id="fe" checked onchange="$('#fu').disabled=this.checked"> ずっと固定</label><label>期間を区切る場合：第<input id="fu" type="number" min="1" style="width:4.5em" disabled>戦まで</label><button class="pri" onclick="addF()">固定ペアを追加</button>`+
     S.fixed.map((f,i)=>{const on=f.until==null||S.cur+1<=f.until;return `<div class="pl${on?'':' off'}"><span>${n(f.a)} &amp; ${n(f.b)}${on?'':'（解除済）'}</span><label><input type="checkbox" ${f.until==null?'checked':''} onchange="setU(${i},this.checked?'':${S.cur+1})">ずっと</label><label>第<input type="number" min="1" style="width:4em" ${f.until==null?'disabled':''} value="${f.until==null?'':f.until}" onchange="setU(${i},this.value)">戦まで</label><button class="sm" onclick="relF(${i})">今すぐ解除</button><button class="sm" onclick="S.fixed.splice(${i},1);after();save();render()">×</button></div>`}).join('')+`</div>
