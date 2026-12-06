@@ -24,8 +24,10 @@ button:disabled{opacity:.4}summary{cursor:pointer;padding:.3em 0}
 .court{display:flex;align-items:center;gap:.3em;background:var(--card);border:1px solid var(--bd);border-radius:.7em;padding:.4em;min-width:0}
 .cn{background:var(--ac);color:#fff;border-radius:50%;min-width:1.6em;height:1.6em;display:grid;place-items:center;font-size:.9em;font-weight:900;flex:none}
 .side{flex:1;min-width:0;display:flex;flex-direction:column;gap:.25em}.vs{color:var(--mu);font-size:.7em;flex:none}
-.chip{width:100%;min-width:0;padding:.25em .1em;border-radius:.5em;text-align:center;font-size:calc(clamp(18px,2.6vw,40px)*var(--sc));line-height:1.25;overflow-wrap:anywhere;background:var(--rs)}
+.chip{width:100%;min-width:0;display:flex;align-items:center;justify-content:center;padding:.25em .1em;border-radius:.5em;text-align:center;font-size:calc(clamp(18px,2.6vw,40px)*var(--sc));line-height:1.25;overflow-wrap:anywhere;background:var(--rs)}
 .chip.sel{background:var(--sel);border-color:var(--sel)}
+.side .chip{height:3em}
+.nm{display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;max-width:100%}
 .rest{display:flex;flex-direction:row;flex-wrap:wrap;gap:.4em;align-items:center}
 .rest .chip{width:auto;padding:.2em .6em;font-size:calc(clamp(16px,2.2vw,34px)*var(--sc))}
 .pl{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:.25em 0;border-bottom:1px solid var(--bd);flex-wrap:wrap}.pl.off{opacity:.5}
@@ -43,7 +45,7 @@ hr{border:0;border-top:1px solid var(--bd);width:100%}
 <body><div id="app"></div><div id="modal"></div><div id="cfm"></div>
 <script>
 const $=s=>document.querySelector(s);
-let S={players:[],fixed:[],rounds:[],courts:6,mode:'d',nid:1,cur:0,bn:20,auto:false,fs:0,fw:1},tab=0,sel=null,dopen=false,q='',rosterOpen=false,cfn=null;
+let S={players:[],fixed:[],rounds:[],courts:6,mode:'d',nid:1,cur:0,bn:20,auto:false,fs:2,fw:1},tab=0,sel=null,dopen=false,q='',rosterOpen=false,cfn=null;
 try{const t=localStorage.getItem('pbdraw');if(t)S=Object.assign(S,JSON.parse(t))}catch(e){}
 S.players.forEach(p=>{if(p.e===undefined)p.e=true});
 const save=()=>{try{localStorage.setItem('pbdraw',JSON.stringify(S))}catch(e){}};
@@ -65,24 +67,28 @@ function cfmYes(){const f=cfn;cfmNo();if(f)f()}
 const msg=t=>ask(t,null);
 
 function stats(n=S.rounds.length){
-  const P={},O={},G={},R={},L={};
+  const P={},O={},G={},R={},L={},X={};
   S.rounds.slice(0,n).forEach((r,ri)=>{
+    let np=0;for(const m of r.m)np+=m.a.length+m.b.length;
+    const rho=np/((np+r.rest.length)||1);
     for(const m of r.m){
       for(const t of [m.a,m.b]){
-        for(const x of t){G[x]=(G[x]||0)+1;L[x]=ri+1}
+        for(const x of t){G[x]=(G[x]||0)+1;L[x]=ri+1;X[x]=(X[x]||0)+1-rho}
         if(t.length==2){const k=kk(t[0],t[1]);P[k]=(P[k]||0)+1}
       }
       for(const x of m.a)for(const y of m.b){const k=kk(x,y);O[k]=(O[k]||0)+1}
     }
-    for(const x of r.rest)R[x]=(R[x]||0)+1;
+    for(const x of r.rest){R[x]=(R[x]||0)+1;X[x]=(X[x]||0)-rho}
   });
-  return{P,O,G,R,L};
+  return{P,O,G,R,L,X};
 }
 
 function genRound(){
-  const {P,O,G,L}=stats(),dbl=S.mode=='d',rn=S.rounds.length+1;
+  const {P,O,G,L,X}=stats(),dbl=S.mode=='d',rn=S.rounds.length+1;
   const pres=S.players.filter(p=>p.e&&p.on),ids=new Set(pres.map(p=>p.id));
   const used=new Set(),units=[];
+  const last=S.rounds[S.rounds.length-1],inPrev=new Set();
+  if(last){for(const m of last.m)for(const x of [...m.a,...m.b])inPrev.add(x);for(const x of last.rest)inPrev.add(x)}
   if(dbl){
     const cand=S.fixed.filter(f=>ids.has(f.a)&&ids.has(f.b)).map(f=>({f,c:P[kk(f.a,f.b)]||0,g:((G[f.a]||0)+(G[f.b]||0))/2,r:Math.random()}));
     cand.sort((x,y)=>x.c-y.c||x.g-y.g||x.r-y.r);
@@ -90,11 +96,11 @@ function genRound(){
   }
   for(const p of pres)if(!used.has(p.id))units.push({m:[p.id],fx:0});
   for(const u of units){
-    u.g=u.m.reduce((s,x)=>s+(G[x]||0),0)/u.m.length;
+    u.g=Math.round(u.m.reduce((s,x)=>s+(X[x]||0),0)/u.m.length*1e6)/1e6;
     u.l=u.m.reduce((s,x)=>s+(L[x]||0),0)/u.m.length;
-    u.r=Math.random();
+    u.r=Math.random();u.pri=last&&u.m.some(x=>!inPrev.has(x))?1:0;
   }
-  units.sort((a,b)=>a.g-b.g||a.l-b.l||a.r-b.r);
+  units.sort((a,b)=>b.pri-a.pri||a.g-b.g||a.l-b.l||a.r-b.r);
   const unit=dbl?4:2,cap=Math.min(S.courts*unit,Math.floor(pres.length/unit)*unit);
   if(cap<=0){msg('参加者が足りません');return false}
   const ch=[];let t=0;
@@ -145,18 +151,20 @@ function gen(n){
 }
 function after(k=S.cur+1){
   const T=S.rounds.length;
+  if(S.pend!=null&&k<=S.pend)S.pend=null;
   if(T<=k)return;
   S.rounds.length=k;
   for(let i=k;i<T;i++)if(!genRound())break;
   sel=null;
 }
-function goR(i){S.cur=Math.max(0,Math.min(S.rounds.length-1,i));sel=null;save();render()}
+function mark(){if(S.rounds.length>S.cur+1)S.pend=Math.min(S.pend==null?1e9:S.pend,S.cur+1)}
+function goR(i){if(i>S.cur&&S.pend!=null)after(S.pend);S.cur=Math.max(0,Math.min(S.rounds.length-1,i));sel=null;save();render()}
 function redo(){after();save();render()}
 function pick(r,m,s,i){
   if(sel&&sel.r==r){
     if(!(sel.m==m&&sel.s==s&&sel.i==i)){
       const A=arr(r,sel.m,sel.s),B=arr(r,m,s);
-      const x=A[sel.i];A[sel.i]=B[i];B[i]=x;if(sel.m!=m)after(r+1);save();
+      const x=A[sel.i];A[sel.i]=B[i];B[i]=x;if(sel.m!=m)mark();save();
     }
     sel=null;
   }else sel={r,m,s,i};
@@ -186,8 +194,8 @@ function delP(id){
     S.fixed=S.fixed.filter(f=>f.a!=id&&f.b!=id);save();render();
   });
 }
-function tog(id){const p=S.players.find(p=>p.id==id);p.on=!p.on;after();save();refresh()}
-function setE(id,v){const p=S.players.find(p=>p.id==id);p.e=v;if(v)p.on=true;after();save();refresh()}
+function tog(id){const p=S.players.find(p=>p.id==id);p.on=!p.on;mark();save();refresh()}
+function setE(id,v){const p=S.players.find(p=>p.id==id);p.e=v;if(v)p.on=true;mark();save();refresh()}
 function leave(id){
   const p=S.players.find(p=>p.id==id);
   ask(`${p.n}さんを帰宅にします。以降の対戦表から外れます。よろしいですか？`,()=>setE(id,false),'帰宅にする');
@@ -195,7 +203,7 @@ function leave(id){
 function entAll(){
   const k=norm(q);
   S.players.forEach(p=>{if(!p.g&&norm(p.n).includes(k)){p.e=true;p.on=true}});
-  after();save();refresh();
+  mark();save();refresh();
 }
 function regG(id){S.players.find(p=>p.id==id).g=false;save();refresh()}
 function addSpot(){
@@ -205,7 +213,7 @@ function addSpot(){
   if(ex)return msg('同じ名前の人がすでにいます。名簿の人なら、検索から選んでください。別の人なら、違う名前で追加してください');
   else if(S.players.length>=256)return msg('256人までです');
   else S.players.push({id:S.nid++,n:v,on:true,e:true,g:!reg});
-  after();save();$('#sn').value='';refresh();$('#sn').focus();
+  mark();save();$('#sn').value='';refresh();$('#sn').focus();
 }
 function openAdd(){
   q='';rosterOpen=false;
@@ -235,20 +243,20 @@ function addF(){
   if(!a||!b)return msg('2人を選んでください');
   if(a==b)return msg('異なる2人を選んでください');
   if(S.fixed.some(f=>(f.a==a&&f.b==b)||(f.a==b&&f.b==a)))return msg('そのペアは、すでに登録されています');
-  S.fixed.push({a,b});after();save();render();
+  S.fixed.push({a,b});mark();save();render();
 }
-function resetR(){ask('対戦表をすべて消去します。よろしいですか？',()=>{S.rounds=[];S.cur=0;sel=null;save();render()},'消去する')}
+function resetR(){ask('対戦表をすべて消去します。よろしいですか？',()=>{S.rounds=[];S.cur=0;S.pend=null;sel=null;save();render()},'消去する')}
 function newSession(){
   ask('新しい練習会を始めます。エントリー・対戦表・固定ペアを消去します（名簿は残ります）。よろしいですか？',()=>{
     S.players=S.players.filter(p=>!p.g);
     S.players.forEach(p=>{p.e=false;p.on=true});
-    S.fixed=[];S.rounds=[];S.cur=0;sel=null;save();render();
+    S.fixed=[];S.rounds=[];S.cur=0;S.pend=null;sel=null;save();render();
   },'始める');
 }
 
 function render(){
   const pm=new Map(S.players.map(p=>[p.id,p])),n=id=>esc(pm.has(id)?pm.get(id).n:'?');
-  const chip=(r,m,s,i,x)=>`<button class="chip${sel&&sel.r==r&&sel.m==m&&sel.s==s&&sel.i==i?' sel':''}" onclick="pick(${r},${m},'${s}',${i})">${n(x)}</button>`;
+  const chip=(r,m,s,i,x)=>`<button class="chip${sel&&sel.r==r&&sel.m==m&&sel.s==s&&sel.i==i?' sel':''}" onclick="pick(${r},${m},'${s}',${i})"><span class="nm">${n(x)}</span></button>`;
   const side=(r,m,s,a)=>`<div class="side">${a.map((x,i)=>chip(r,m,s,i,x)).join('')}</div>`;
   const grid=r=>{
     const C=r.m.length,two=C>=4;
@@ -258,10 +266,10 @@ function render(){
   const v0=()=>{
     const T=S.rounds.length,r=S.rounds[S.cur],c=S.players.filter(p=>p.e&&p.on).length,more=S.cur<T-1,E=S.players.filter(p=>p.e);
     return (T
-      ?`<div class="card pg"><button onclick="goR(${S.cur-1})"${S.cur?'':' disabled'}>◀ 前</button><span><b style="font-size:1.3em">第${S.cur+1}戦</b> <span class="mu">/ 全${T}戦・参加中${c}人</span></span><button onclick="goR(${S.cur+1})"${more?'':' disabled'}>次 ▶</button></div>`+grid(r)+(r.rest.length?`<div class="card rest"><span class="mu">休憩</span>${r.rest.map((x,i)=>chip(S.cur,-1,'a',i,x)).join('')}</div>`:'')
+      ?`<div class="card pg"><button onclick="goR(${S.cur-1})"${S.cur?'':' disabled'}>◀ 前</button><span><b style="font-size:1.3em">第${S.cur+1}戦</b> <span class="mu">/ 全${T}戦・参加中${c}人</span></span><button onclick="goR(${S.cur+1})"${more?'':' disabled'}>次 ▶</button></div>`+(more&&S.pend!=null?`<div class="mu" style="margin:-4px 0 8px;text-align:center">変更があります。「次 ▶」を押すと、次の戦から反映されます</div>`:'')+grid(r)+(r.rest.length?`<div class="card rest"><span class="mu">休憩</span>${r.rest.map((x,i)=>chip(S.cur,-1,'a',i,x)).join('')}</div>`:'')
       :`<div class="card"><b>対戦表がありません</b><span class="mu">下の「作成する対戦数」を決めて「一括作成」を押してください（参加中${c}人）</span></div>`)+
     `<div class="card"><div class="row"><label>作成する対戦数 <input type="number" id="bn" min="1" max="100" style="width:4em" value="${S.bn}"></label><button class="pri" onclick="gen($('#bn').value)">${T?'さらに追加':'一括作成'}</button></div><span class="mu">名前を2回タップすると入れ替えできます（コート間・休憩との入れ替えも可）</span></div>`+
-    (T?`<div class="card">${more?`<button onclick="redo()">第${S.cur+2}戦以降を作り直す</button>`:''}<details ${dopen?'open':''} ontoggle="dopen=this.open"><summary>離脱・復帰の切り替え${more?`（第${S.cur+2}戦以降を作り直します）`:''}</summary>${E.map(p=>`<div class="pl${p.on?'':' off'}"><label><input type="checkbox" ${p.on?'checked':''} onchange="tog(${p.id})"> ${esc(p.n)}</label></div>`).join('')}</details></div>`:'');
+    (T?`<div class="card">${more?`<button onclick="redo()">第${S.cur+2}戦以降を作り直す</button>`:''}<details ${dopen?'open':''} ontoggle="dopen=this.open"><summary>離脱・復帰の切り替え${more?`（「次 ▶」を押すと、次の戦から反映されます）`:''}</summary>${E.map(p=>`<div class="pl${p.on?'':' off'}"><label><input type="checkbox" ${p.on?'checked':''} onchange="tog(${p.id})"> ${esc(p.n)}</label></div>`).join('')}</details></div>`:'');
   };
   const ve=()=>`<div class="card" id="plist"></div><div class="bar"><button class="pri" style="width:100%;font-size:1.2em;padding:.6em" onclick="openAdd()">＋ 参加者を追加</button></div>`;
   const v1=()=>`<div class="card"><textarea id="pn" rows="3" placeholder="名前を入力（複数の場合は、1行に1人）"></textarea><button class="pri" onclick="addP()">追加</button></div>
@@ -272,14 +280,14 @@ function render(){
   const v2=()=>{
     const opts=S.players.filter(p=>p.e).map(p=>`<option value="${p.id}">${esc(p.n)}</option>`).join('');
     const stP=stats(S.cur+1).P;
-    return `<div class="card"><b>形式とコート数</b><div class="seg"><button class="${S.mode=='d'?'on':''}" onclick="S.mode='d';save();render()">ダブルス</button><button class="${S.mode=='s'?'on':''}" onclick="S.mode='s';save();render()">シングルス</button></div>
-    <label>コート数 <input type="number" min="1" max="64" style="width:4em" value="${S.courts}" onchange="S.courts=Math.max(1,+this.value||1);save();render()"></label>
+    return `<div class="card"><b>形式とコート数</b><div class="seg"><button class="${S.mode=='d'?'on':''}" onclick="S.mode='d';mark();save();render()">ダブルス</button><button class="${S.mode=='s'?'on':''}" onclick="S.mode='s';mark();save();render()">シングルス</button></div>
+    <label>コート数 <input type="number" min="1" max="64" style="width:4em" value="${S.courts}" onchange="S.courts=Math.max(1,+this.value||1);mark();save();render()"></label>
     <span class="mu">1回に出場できるのは${S.courts*(S.mode=='d'?4:2)}人まで。超えた人は休憩になります</span></div>
     
     
     <div class="card"><b>固定ペア（ダブルス）</b><div class="row"><select id="fa"><option value="">選択</option>${opts}</select><select id="fb"><option value="">選択</option>${opts}</select></div>
     <span class="mu">同じ人が複数の人と組む場合は、「AさんとB」「AさんとC」のように、ペアを追加してください。ペアごとの試合数が、均等になるように使います</span><button class="pri" onclick="addF()">固定ペアを追加</button>`+
-    S.fixed.map((f,i)=>`<div class="pl"><span>${n(f.a)} &amp; ${n(f.b)}</span><span class="mu">ペアで${stP[kk(f.a,f.b)]||0}試合</span><button class="sm" onclick="S.fixed.splice(${i},1);after();save();render()">削除</button></div>`).join('')+`</div>
+    S.fixed.map((f,i)=>`<div class="pl"><span style="flex:1;min-width:0">${n(f.a)} &amp; ${n(f.b)}</span><span class="mu" style="min-width:5.5em;text-align:right">ペアで${stP[kk(f.a,f.b)]||0}試合</span><button class="sm" onclick="S.fixed.splice(${i},1);mark();save();render()">削除</button></div>`).join('')+`</div>
     <div class="card"><b>表示</b><span class="mu">文字の大きさ</span>${seg('fs',['標準','大','特大'])}<span class="mu">文字の太さ</span>${seg('fw',['標準','太い','とても太い'])}</div>
     <div class="card"><button onclick="resetR()">対戦表をすべて消去</button><button onclick="newSession()">新しい練習会を始める（リセット）</button></div>`;
   };
