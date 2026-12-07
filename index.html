@@ -61,7 +61,7 @@ function applyView(){const r=document.documentElement.style;r.setProperty('--sc'
 
 function ask(t,fn,ok){
   cfn=fn;
-  $('#cfm').innerHTML=`<div class="ov"><div class="pop"><div style="font-size:1.15em;font-weight:700">${esc(t)}</div><div class="row">${fn?`<button onclick="cfmNo()" style="flex:1">いいえ</button><button class="pri" onclick="cfmYes()" style="flex:1">${ok||'はい'}</button>`:`<button class="pri" onclick="cfmNo()" style="flex:1">OK</button>`}</div></div></div>`;
+  $('#cfm').innerHTML=`<div class="ov"><div class="pop"><div style="font-size:1.15em;font-weight:700;white-space:pre-line">${esc(t)}</div><div class="row">${fn?`<button onclick="cfmNo()" style="flex:1">いいえ</button><button class="pri" onclick="cfmYes()" style="flex:1">${ok||'はい'}</button>`:`<button class="pri" onclick="cfmNo()" style="flex:1">OK</button>`}</div></div></div>`;
 }
 function cfmNo(){cfn=null;$('#cfm').innerHTML=''}
 function cfmYes(){const f=cfn;cfmNo();if(f)f()}
@@ -180,31 +180,12 @@ function recordSession(){
   S.hist.push({d:new Date().toISOString().slice(0,10),part,P,O});
   pruneHist();
 }
-function addNames(ls){
-  const seen=new Set(S.players.map(p=>dkey(p.n))),dup=[];
-  let added=0,full=false;
-  for(const v of ls){
-    const k=dkey(v);
-    if(seen.has(k)){dup.push(v);continue}
-    if(S.players.length>=256){full=true;dup.push(v);continue}
-    seen.add(k);S.players.push({id:S.nid++,n:v,on:true,e:false});added++;
-  }
-  return{added,dup,full};
-}
 function openBK(){
   const names=S.players.filter(p=>!p.g).map(p=>p.n).join('\n');
   $('#modal').innerHTML=`<div class="ov" onclick="if(event.target==this)closeAdd()"><div class="pop"><div class="row"><b style="font-size:1.2em">名簿のバックアップ</b><button class="pri" onclick="closeAdd()">閉じる</button></div>
-  <span class="mu">書き出し：下の名簿を、すべてコピーして、メモ帳アプリやテキストファイルに保存してください</span><textarea id="bkout" rows="6" readonly onclick="this.select()">${esc(names)}</textarea><button onclick="copyBK()">コピー</button><hr>
-  <span class="mu">読み込み：保存しておいた名簿（1行に1人）を貼り付けてください。名簿に追加されます（すでにある名前は、そのままです）</span><textarea id="bkin" rows="6"></textarea><button class="pri" onclick="loadBK()">読み込む</button></div></div>`;
+  <span class="mu">下の名簿を、すべてコピーして、メモ帳アプリやテキストファイルに保存してください</span><textarea id="bkout" rows="10" readonly onclick="this.select()">${esc(names)}</textarea><button class="pri" onclick="copyBK()">コピー</button></div></div>`;
 }
 function copyBK(){const t=$('#bkout');t.select();try{navigator.clipboard.writeText(t.value)}catch(e){document.execCommand('copy')}}
-function loadBK(){
-  const ls=$('#bkin').value.split('\n').map(x=>x.trim()).filter(Boolean);
-  if(!ls.length)return msg('読み込む名前がありません。1行に1人で、貼り付けてください');
-  const r=addNames(ls);
-  save();closeAdd();
-  msg(`${r.added}人を名簿に追加しました。`+(r.dup.length?`すでにある名前（${r.dup.length}人）は、追加していません。`:'')+(r.full?'256人を超える分は、追加していません。':''));
-}
 function gen(n){
   n=Math.max(1,Math.min(100,+n||1));S.bn=n;
   for(let i=0;i<n;i++)if(!genRound())break;
@@ -246,7 +227,7 @@ function addP(){
   save();render();
   const t=$('#pn');t.value=dup.join('\n');t.focus();
   if(full)msg('256人までです。入りきらない名前は、入力欄に残しています');
-  else if(dup.length)msg('すでに登録されている名前があります。違う名前で登録してください：'+dup.join('、'));
+  else if(dup.length)msg('以下は既に名簿に登録されています。\n'+dup.map(x=>x+'さん').join('\n'));
 }
 function delP(id){
   const p=S.players.find(p=>p.id==id);
@@ -344,7 +325,7 @@ function render(){
     <div class="bar"><button class="pri" style="width:100%;font-size:1.2em;padding:.6em" onclick="openAdd()">＋ 参加者を追加</button></div>`;
   };
   const v1=()=>`<div class="card"><textarea id="pn" rows="3" placeholder="名前を入力（複数の場合は、1行に1人）"></textarea><button class="pri" onclick="addP()">追加</button></div>
-    <div class="card"><button onclick="openBK()">名簿のバックアップ（書き出し／読み込み）</button></div>
+    <div class="card"><button onclick="openBK()">名簿のバックアップ（書き出し）</button></div>
     <div class="card"><b>名簿 ${S.players.filter(p=>!p.g).length}人（全体 ${S.players.length} / 256）</b>
     <span class="mu">サークルの登録メンバーです。今回の参加者はエントリータブで選びます</span>`+
     S.players.filter(p=>!p.g).map(p=>`<div class="pl"><span>${esc(p.n)}</span><button class="sm" onclick="delP(${p.id})">削除</button></div>`).join('')+`</div>`;
