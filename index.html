@@ -41,12 +41,13 @@ hr{border:0;border-top:1px solid var(--bd);width:100%}
 #cfm .ov{z-index:60;align-items:center}
 .pop{background:var(--card);color:var(--tx);width:100%;max-width:640px;max-height:88vh;overflow:auto;border-radius:16px 16px 0 0;padding:14px;box-sizing:border-box;display:flex;flex-direction:column;gap:.6em}
 #cfm .pop{border-radius:16px;max-width:420px;width:calc(100% - 24px)}
+@media (min-width:640px){.g2{column-count:2;column-gap:20px}.g2 .pl{break-inside:avoid}}
 @media (max-width:560px){.cg.two{grid-auto-flow:row;grid-template-columns:1fr;grid-template-rows:none!important}}
 </style></head>
 <body><div id="app"></div><div id="modal"></div><div id="cfm"></div>
 <script>
 const $=s=>document.querySelector(s);
-let S={players:[],fixed:[],rounds:[],courts:6,mode:'d',nid:1,cur:0,bn:20,auto:false,fs:2,fw:1,hist:[]},tab=3,sel=null,dopen=false,q='',rosterOpen=false,cfn=null;
+let S={players:[],fixed:[],rounds:[],courts:6,mode:'d',nid:1,cur:0,bn:20,auto:false,fs:2,fw:1,hist:[]},tab=3,sel=null,dopen=false,q='',rq='',rosterOpen=false,cfn=null;
 try{const t=localStorage.getItem('pbdraw');if(t)S=Object.assign(S,JSON.parse(t))}catch(e){}
 S.players.forEach(p=>{if(p.e===undefined)p.e=true});
 const save=()=>{try{localStorage.setItem('pbdraw',JSON.stringify(S))}catch(e){}};
@@ -57,6 +58,54 @@ const kk=(a,b)=>a<b?a+'_'+b:b+'_'+a;
 const arr=(r,m,s)=>m<0?S.rounds[r].rest:S.rounds[r].m[m][s];
 const norm=s=>s.replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96)).replace(/\s/g,'').toLowerCase();
 const dkey=s=>s.replace(/\s/g,'');
+const hit=(p,k)=>norm(p.n).includes(k)||norm(p.y||'').includes(k);
+const GN=['アルファベット','日本語','台湾語','中国語','ハングル'];
+const COLL=['en','ja','zh-TW-u-co-zhuyin','zh-CN-u-co-pinyin','ko'].map(l=>{try{return new Intl.Collator(l,{numeric:true})}catch(e){return new Intl.Collator('ja',{numeric:true})}});
+let _cs=null;
+function charSets(){
+  if(_cs)return _cs;
+  const mk=(label,l1,l2,rg)=>{
+    const d=new TextDecoder(label),set=new Set();
+    for(let a=l1;a<=l2;a++)for(const [t1,t2] of rg)for(let b=t1;b<=t2;b++){
+      const c=d.decode(new Uint8Array([a,b]));
+      if(c.length==1&&c>='\u4E00'&&c<='\u9FFF')set.add(c);
+    }
+    return set;
+  };
+  try{_cs={jp:mk('euc-jp',0xB0,0xF4,[[0xA1,0xFE]]),gb:mk('gbk',0xB0,0xF7,[[0xA1,0xFE]]),tw:mk('big5',0xA4,0xF9,[[0x40,0x7E],[0xA1,0xFE]])}}catch(e){_cs={}}
+  return _cs;
+}
+function scriptOf(p){
+  const n=p.n;
+  if(/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]/.test(n))return 4;
+  if(/[\u3040-\u30FF\u31F0-\u31FF\uFF66-\uFF9F]/.test(n))return 1;
+  const han=[...n].filter(c=>c>='\u3400'&&c<='\u9FFF');
+  if(!han.length)return 0;
+  const cs=charSets();
+  if(!cs.jp||han.every(c=>cs.jp.has(c)))return 1;
+  const g=han.every(c=>cs.gb.has(c)),t=han.every(c=>cs.tw.has(c));
+  if(g&&!t)return 3;
+  if(t)return 2;
+  return 1;
+}
+function sortP(list){
+  const a=list.map(p=>({p,g:scriptOf(p),k:norm(p.y||p.n)}));
+  a.sort((x,y)=>x.g-y.g||COLL[x.g].compare(x.k,y.k)||x.p.id-y.p.id);
+  return a.map(x=>x.p);
+}
+const sortedRoster=()=>sortP(S.players.filter(p=>!p.g));
+const needY=(n,y)=>!y&&scriptOf({n})==1&&!/^[\u3040-\u30FF\u31F0-\u31FF\uFF66-\uFF9F\s・ー]+$/.test(n);
+function sigOf(r){
+  const num=(a,b)=>a-b;
+  return r.m.map(m=>[...m.a,...m.b].sort(num).join(',')).sort().join('|')+'/'+[...r.rest].sort(num).join(',');
+}
+function swDirty(){return !!S.sw&&S.sw.r<S.rounds.length&&sigOf(S.rounds[S.sw.r])!==S.sw.sig}
+function flushSw(){
+  if(S.sw){
+    if(swDirty()&&S.sw.r+1<S.rounds.length)S.pend=Math.min(S.pend==null?1e9:S.pend,S.sw.r+1);
+    S.sw=null;
+  }
+}
 function applyView(){const r=document.documentElement.style;r.setProperty('--sc',[1,1.2,1.4][S.fs]||1);r.setProperty('--fw',[500,700,900][S.fw]||700)}
 
 function ask(t,fn,ok){
@@ -117,12 +166,17 @@ function genRound(){
   if(dbl)for(let i=0;i<free.length;i+=2)teams.push({p:[free[i],free[i+1]],fx:0});
   else free.forEach(x=>teams.push({p:[x],fx:0}));
   shuffle(teams);
+  const recP=new Set(),recO=new Set();
+  for(const r of S.rounds.slice(-2))for(const m of r.m){
+    for(const t of [m.a,m.b])if(t.length==2)recP.add(kk(t[0],t[1]));
+    for(const x of m.a)for(const y of m.b)recO.add(kk(x,y));
+  }
   const cost=()=>{
     let c=0;
     for(let i=0;i<teams.length;i+=2){
       const A=teams[i],B=teams[i+1];
-      for(const T of [A,B])if(T.p.length==2&&!T.fx){const k=kk(T.p[0],T.p[1]),n=(P[k]||0)+(hw.P[k]||0);c+=n*n*20+n*5}
-      for(const x of A.p)for(const y of B.p){const k=kk(x,y),n=(O[k]||0)+(hw.O[k]||0);c+=n*n*3+n}
+      for(const T of [A,B])if(T.p.length==2&&!T.fx){const k=kk(T.p[0],T.p[1]),n=(P[k]||0)+(hw.P[k]||0);c+=n*n*20+n*5+(recP.has(k)?1000:0)}
+      for(const x of A.p)for(const y of B.p){const k=kk(x,y),n=(O[k]||0)+(hw.O[k]||0);c+=n*n*3+n+(recO.has(k)?500:0)}
     }
     return c;
   };
@@ -181,7 +235,7 @@ function recordSession(){
   pruneHist();
 }
 function openBK(){
-  const names=S.players.filter(p=>!p.g).map(p=>p.n).join('\n');
+  const names=sortedRoster().map(p=>p.n+(p.y?'：'+p.y:needY(p.n,'')?'：':'')).join('\n');
   $('#modal').innerHTML=`<div class="ov" onclick="if(event.target==this)closeAdd()"><div class="pop"><div class="row"><b style="font-size:1.2em">名簿のバックアップ</b><button class="pri" onclick="closeAdd()">閉じる</button></div>
   <span class="mu">下の名簿を、すべてコピーして、メモ帳アプリやテキストファイルに保存してください</span><textarea id="bkout" rows="10" readonly onclick="this.select()">${esc(names)}</textarea><button class="pri" onclick="copyBK()">コピー</button></div></div>`;
 }
@@ -194,19 +248,22 @@ function gen(n){
 function after(k=S.cur+1){
   const T=S.rounds.length;
   if(S.pend!=null&&k<=S.pend)S.pend=null;
+  if(S.sw&&k<=S.sw.r+1)S.sw=null;
   if(T<=k)return;
   S.rounds.length=k;
   for(let i=k;i<T;i++)if(!genRound())break;
   sel=null;
 }
 function mark(){if(S.rounds.length>S.cur+1)S.pend=Math.min(S.pend==null?1e9:S.pend,S.cur+1)}
-function goR(i){if(i>S.cur&&S.pend!=null)after(S.pend);S.cur=Math.max(0,Math.min(S.rounds.length-1,i));sel=null;save();render()}
-function redo(){after();save();render()}
+function goR(i){if(i>S.cur){flushSw();if(S.pend!=null)after(S.pend)}S.cur=Math.max(0,Math.min(S.rounds.length-1,i));sel=null;save();render()}
+function redo(){flushSw();after();save();render()}
 function pick(r,m,s,i){
   if(sel&&sel.r==r){
     if(!(sel.m==m&&sel.s==s&&sel.i==i)){
       const A=arr(r,sel.m,sel.s),B=arr(r,m,s);
-      const x=A[sel.i];A[sel.i]=B[i];B[i]=x;if(sel.m!=m)mark();save();
+      if(S.sw&&S.sw.r!=r)flushSw();
+      if(!S.sw)S.sw={r,sig:sigOf(S.rounds[r])};
+      const x=A[sel.i];A[sel.i]=B[i];B[i]=x;save();
     }
     sel=null;
   }else sel={r,m,s,i};
@@ -215,19 +272,25 @@ function pick(r,m,s,i){
 
 function refresh(){render();if($('#mlist'))renderML()}
 function addP(){
-  const ls=$('#pn').value.split('\n').map(x=>x.trim()).filter(Boolean),dup=[];
+  const ls=$('#pn').value.split('\n').map(x=>x.trim()).filter(Boolean),keep=[],dn=[],nn=[];
   const seen=new Set(S.players.map(p=>dkey(p.n)));
   let full=false;
-  for(const v of ls){
+  for(const line of ls){
+    const m=line.match(/^(.*?)\s*[：:]\s*(.*)$/),v=m?m[1].trim():line,y=m?m[2].trim():'';
+    if(!v)continue;
     const k=dkey(v);
-    if(seen.has(k)){dup.push(v);continue}
-    if(S.players.length>=256){full=true;dup.push(v);continue}
-    seen.add(k);S.players.push({id:S.nid++,n:v,on:true,e:false});
+    if(seen.has(k)){keep.push(line);dn.push(v);continue}
+    if(!m&&needY(v,y)){keep.push(line);nn.push(v);continue}
+    if(S.players.length>=256){full=true;keep.push(line);continue}
+    seen.add(k);const p={id:S.nid++,n:v,on:true,e:false};if(y)p.y=y;S.players.push(p);
   }
   save();render();
-  const t=$('#pn');t.value=dup.join('\n');t.focus();
-  if(full)msg('256人までです。入りきらない名前は、入力欄に残しています');
-  else if(dup.length)msg('以下は既に名簿に登録されています。\n'+dup.map(x=>x+'さん').join('\n'));
+  const t=$('#pn');t.value=keep.join('\n');t.focus();
+  const parts=[];
+  if(dn.length)parts.push('以下は既に名簿に登録されています。\n'+dn.map(x=>x+'さん').join('\n'));
+  if(nn.length)parts.push('以下は、読みが必要です。「山田太郎：やまだたろう」のように入力してください。\n'+nn.map(x=>x+'さん').join('\n'));
+  if(full)parts.push('256人までです。入りきらない名前は、入力欄に残しています');
+  if(parts.length)msg(parts.join('\n\n'));
 }
 function delP(id){
   const p=S.players.find(p=>p.id==id);
@@ -244,42 +307,65 @@ function leave(id){
 }
 function entAll(){
   const k=norm(q);
-  S.players.forEach(p=>{if(!p.g&&norm(p.n).includes(k)){p.e=true;p.on=true}});
+  S.players.forEach(p=>{if(!p.g&&hit(p,k)){p.e=true;p.on=true}});
   mark();save();refresh();
 }
-function regG(id){S.players.find(p=>p.id==id).g=false;save();refresh()}
+function regG(id){const p=S.players.find(p=>p.id==id);if(needY(p.n,p.y))return openEdit(id,true);p.g=false;save();refresh()}
 function addSpot(){
-  const v=$('#sn').value.trim(),reg=$('#sr').checked;
+  const line=$('#sn').value.trim(),reg=$('#sr').checked;
+  if(!line)return;
+  const m=line.match(/^(.*?)\s*[：:]\s*(.*)$/),v=m?m[1].trim():line,y=m?m[2].trim():'';
   if(!v)return;
   const ex=S.players.find(p=>dkey(p.n)==dkey(v));
   if(ex)return msg('同じ名前の人がすでにいます。名簿の人なら、検索から選んでください。別の人なら、違う名前で追加してください');
-  else if(S.players.length>=256)return msg('256人までです');
-  else S.players.push({id:S.nid++,n:v,on:true,e:true,g:!reg});
+  if(reg&&!m&&needY(v,y))return msg('名簿に登録するときは、読みが必要です。「山田太郎：やまだたろう」のように入力してください');
+  if(S.players.length>=256)return msg('256人までです');
+  const p={id:S.nid++,n:v,on:true,e:true,g:!reg};if(y)p.y=y;S.players.push(p);
   mark();save();$('#sn').value='';refresh();$('#sn').focus();
 }
 function openAdd(){
   q='';rosterOpen=false;
   $('#modal').innerHTML=`<div class="ov" onclick="if(event.target==this)closeAdd()"><div class="pop"><div class="row"><b style="font-size:1.2em">参加者を追加</b><button class="pri" onclick="closeAdd()">閉じる</button></div>
   <input id="qs" placeholder="名簿から名前で検索" oninput="q=this.value;renderML()"><div id="mlist"></div><hr>
-  <b>スポット参加（名簿にない人）</b><div class="row"><input id="sn" placeholder="名前" style="flex:1" onkeydown="if(event.key=='Enter')addSpot()"><button class="pri" onclick="addSpot()">追加</button></div>
+  <b>スポット参加（名簿にない人）</b><div class="row"><input id="sn" placeholder="名前（読みを入れる場合は 山田太郎：やまだたろう）" style="flex:1" onkeydown="if(event.key=='Enter')addSpot()"><button class="pri" onclick="addSpot()">追加</button></div>
   <label><input type="checkbox" id="sr"> 名簿に登録する</label></div></div>`;
   renderML();
 }
 function closeAdd(){$('#modal').innerHTML='';render()}
 function renderML(){
   const el=$('#mlist');if(!el)return;
-  const k=norm(q),ps=S.players.filter(p=>!p.g),m=ps.filter(p=>norm(p.n).includes(k)),show=k||rosterOpen;
+  const k=norm(q),ps=sortedRoster(),m=ps.filter(p=>hit(p,k)),show=k||rosterOpen;
   el.innerHTML=show
     ?`<div class="row"><b>名簿 ${m.length}人</b><button class="sm" onclick="entAll()">表示中を全員エントリー</button></div>`+(m.map(p=>`<div class="pl"><label><input type="checkbox" ${p.e?'checked':''} onchange="setE(${p.id},this.checked)"> ${esc(p.n)}</label></div>`).join('')||'<span class="mu">該当なし。下のスポット参加で追加できます</span>')+(k?'':`<button class="sm" onclick="rosterOpen=false;renderML()">名簿をたたむ</button>`)
     :`<button onclick="rosterOpen=true;renderML()">名簿を全員表示（${ps.length}人）▼</button>`;
 }
 function renderPL(){
   const el=$('#plist');if(!el)return;
-  const E=S.players.filter(p=>p.e),st=stats(S.cur+1);
-  el.innerHTML=`<div class="row"><b style="font-size:1.1em">エントリー ${E.length}人（参加中 ${E.filter(p=>p.on).length}人）</b></div><span class="mu">チェックを外す＝一時離脱（トイレ・休憩など）／「帰宅」＝戻らない</span>`+
-    (E.map(p=>`<div class="pl${p.on?'':' off'}"><label><input type="checkbox" ${p.on?'checked':''} onchange="tog(${p.id})"> ${esc(p.n)}${p.g?' <span class="mu">（スポット）</span>':''}${p.on?'':' <span class="mu">（離脱中）</span>'}</label><span class="mu">${st.G[p.id]||0}試合・休${st.R[p.id]||0}</span>${p.g?`<button class="sm" onclick="regG(${p.id})">名簿に登録</button>`:''}<button class="sm" onclick="leave(${p.id})">帰宅</button></div>`).join('')||'<span class="mu">まだエントリーがありません。下の「参加者を追加」から追加してください</span>');
+  const E=sortP(S.players.filter(p=>p.e)),st=stats(S.cur+1);
+  el.innerHTML=`<div class="row"><b style="font-size:1.1em">エントリー ${E.length}人（参加中 ${E.filter(p=>p.on).length}人）</b></div><span class="mu">チェックを外す＝一時離脱（トイレ・休憩など）／「帰宅」＝戻らない</span>`+'<div class="g2">'+
+    (E.map(p=>`<div class="pl${p.on?'':' off'}"><label><input type="checkbox" ${p.on?'checked':''} onchange="tog(${p.id})"> ${esc(p.n)}${p.g?' <span class="mu">（スポット）</span>':''}${p.on?'':' <span class="mu">（離脱中）</span>'}</label><span class="mu">${st.G[p.id]||0}試合・休${st.R[p.id]||0}</span>${p.g?`<button class="sm" onclick="regG(${p.id})">名簿に登録</button>`:''}<button class="sm" onclick="leave(${p.id})">帰宅</button></div>`).join('')||'<span class="mu">まだエントリーがありません。下の「参加者を追加」から追加してください</span>')+'</div>';
 }
 
+function renderRL(){
+  const el=$('#rlist');if(!el)return;
+  const k=norm(rq),m=sortedRoster().filter(p=>hit(p,k)),c=$('#rcnt');
+  if(c)c.innerHTML=k?`${m.length}人を表示`:'';
+  el.innerHTML=m.map(p=>`<div class="pl"><span>${esc(p.n)}${p.y?` <span class="mu">（${esc(p.y)}）</span>`:''}</span><span><button class="sm" onclick="openEdit(${p.id})">修正</button> <button class="sm" onclick="delP(${p.id})">削除</button></span></div>`).join('')||'<span class="mu">該当する人がいません</span>';
+}
+function openEdit(id,reg){
+  const p=S.players.find(p=>p.id==id);
+  $('#modal').innerHTML=`<div class="ov" onclick="if(event.target==this)closeAdd()"><div class="pop"><div class="row"><b style="font-size:1.2em">${reg?'名簿に登録':'名前の修正'}</b><button onclick="closeAdd()">閉じる</button></div>
+  <span class="mu">名前</span><input id="en" value="${esc(p.n)}">
+  <span class="mu">${reg||needY(p.n,p.y)?'読み（必要です）':'読み（任意。入れると、その読みの順に並びます）'}</span><input id="ey" value="${esc(p.y||'')}">
+  <button class="pri" onclick="saveEdit(${id},${!!reg})">${reg?'登録':'保存'}</button></div></div>`;
+}
+function saveEdit(id,reg){
+  const p=S.players.find(p=>p.id==id),v=$('#en').value.trim(),y=$('#ey').value.trim();
+  if(!v)return msg('名前を入力してください');
+  if(needY(v,y))return msg('読みを入れてください。「山田太郎：やまだたろう」のように、読みを入力します');
+  if(S.players.some(x=>x.id!=id&&dkey(x.n)==dkey(v)))return msg('同じ名前の人がすでにいます。違う名前にしてください');
+  p.n=v;p.y=y;delete p.l;if(reg)p.g=false;save();closeAdd();
+}
 function showTerms(){
   $('#cfm').innerHTML=`<div class="ov"><div class="pop"><b style="font-size:1.2em">利用条件</b><div style="font-weight:500;font-size:.9em"><p style="margin:.3em 0">1. 本ツールの著作権は、作者（Yuji-dayo）に帰属します。</p><p style="margin:.3em 0">2. 横濱ピックルボール倶楽部でのサークル活動での利用は、無料です。</p><p style="margin:.3em 0">3. ソースコードや画面デザインの、無断での転載・再配布・販売、および自作として公開することは、禁止します。</p><p style="margin:.3em 0">4. 対戦表は、できる限り偏りが出にくいように作りますが、結果を保証するものではありません。利用によって生じた損害や不利益について、作者は責任を負いません。</p><p style="margin:.3em 0">5. 入力した名前などのデータは、外部に送信されず、お使いのブラウザの中にだけ保存されます。ブラウザの閲覧データを消すと、データも消えます。</p><p style="margin:.3em 0">6. 内容は、予告なく変更したり、提供を終了したりすることがあります。</p></div><button class="pri" onclick="cfmNo()">閉じる</button></div></div>`;
 }
@@ -290,12 +376,12 @@ function addF(){
   if(S.fixed.some(f=>(f.a==a&&f.b==b)||(f.a==b&&f.b==a)))return msg('そのペアは、すでに登録されています');
   S.fixed.push({a,b});mark();save();render();
 }
-function resetR(){ask('対戦表を削除します。よろしいですか？',()=>{S.rounds=[];S.cur=0;S.pend=null;sel=null;save();render()},'削除する')}
+function resetR(){ask('対戦表を削除します。よろしいですか？',()=>{S.rounds=[];S.cur=0;S.pend=null;S.sw=null;sel=null;save();render()},'削除する')}
 function newSession(){
   recordSession();
   S.players=S.players.filter(p=>!p.g);
   S.players.forEach(p=>{p.e=false;p.on=true});
-  S.fixed=[];S.rounds=[];S.cur=0;S.pend=null;sel=null;tab=1;save();render();
+  S.fixed=[];S.rounds=[];S.cur=0;S.pend=null;S.sw=null;sel=null;tab=1;save();render();
 }
 
 function render(){
@@ -308,15 +394,15 @@ function render(){
       r.m.map((m,mi)=>`<div class="court"><span class="cn">${mi+1}</span>${side(S.cur,mi,'a',m.a)}<span class="vs">vs</span>${side(S.cur,mi,'b',m.b)}</div>`).join('')+`</div>`;
   };
   const v0=()=>{
-    const T=S.rounds.length,r=S.rounds[S.cur],c=S.players.filter(p=>p.e&&p.on).length,more=S.cur<T-1,E=S.players.filter(p=>p.e);
+    const T=S.rounds.length,r=S.rounds[S.cur],c=S.players.filter(p=>p.e&&p.on).length,more=S.cur<T-1,E=sortP(S.players.filter(p=>p.e));
     return (T
-      ?`<div class="card pg"><button onclick="goR(${S.cur-1})"${S.cur?'':' disabled'}>◀ 前</button><span><b style="font-size:1.3em">第${S.cur+1}戦</b> <span class="mu">/ 全${T}戦・参加中${c}人</span></span><button onclick="goR(${S.cur+1})"${more?'':' disabled'}>次 ▶</button></div>`+(more&&S.pend!=null?`<div class="mu" style="margin:-4px 0 8px;text-align:center">変更があります。「次 ▶」を押すと、次の戦から反映されます</div>`:'')+grid(r)+(r.rest.length?`<div class="card rest"><span class="mu">休憩</span>${r.rest.map((x,i)=>chip(S.cur,-1,'a',i,x)).join('')}</div>`:'')
+      ?`<div class="card pg"><button onclick="goR(${S.cur-1})"${S.cur?'':' disabled'}>◀ 前</button><span><b style="font-size:1.3em">第${S.cur+1}戦</b> <span class="mu">/ 全${T}戦・参加中${c}人</span></span><button onclick="goR(${S.cur+1})"${more?'':' disabled'}>次 ▶</button></div>`+(more&&(S.pend!=null||swDirty())?`<div class="mu" style="margin:-4px 0 8px;text-align:center">変更があります。「次 ▶」を押すと、次の戦から反映されます</div>`:'')+grid(r)+(r.rest.length?`<div class="card rest"><span class="mu">休憩</span>${r.rest.map((x,i)=>chip(S.cur,-1,'a',i,x)).join('')}</div>`:'')
       :`<div class="card"><b>対戦表がありません</b><span class="mu">下の「作成する対戦数」を決めて「一括作成」を押してください（参加中${c}人）</span></div>`)+
     `<div class="card"><div class="row"><label>作成する対戦数 <input type="number" id="bn" min="1" max="100" style="width:4em" value="${S.bn}"></label><button class="pri" onclick="gen($('#bn').value)">${T?'さらに追加':'一括作成'}</button></div><span class="mu">名前を2回タップすると入れ替えできます（コート間・休憩との入れ替えも可）</span></div>`+
     (T?`<div class="card">${more?`<button onclick="redo()">第${S.cur+2}戦以降を作り直す</button>`:''}<details ${dopen?'open':''} ontoggle="dopen=this.open"><summary>離脱・復帰の切り替え${more?`（「次 ▶」を押すと、次の戦から反映されます）`:''}</summary>${E.map(p=>`<div class="pl${p.on?'':' off'}"><label><input type="checkbox" ${p.on?'checked':''} onchange="tog(${p.id})"> ${esc(p.n)}</label></div>`).join('')}</details></div>`:'')+(T?`<div class="card"><button onclick="resetR()">対戦表を削除</button></div>`:'');
   };
   const ve=()=>{
-    const opts=S.players.filter(p=>p.e).map(p=>`<option value="${p.id}">${esc(p.n)}</option>`).join('');
+    const opts=sortP(S.players.filter(p=>p.e)).map(p=>`<option value="${p.id}">${esc(p.n)}</option>`).join('');
     const stP=stats(S.cur+1).P;
     return `<div class="card" id="plist"></div>
     <div class="card"><b>固定ペア（ダブルス）</b><div class="row"><select id="fa"><option value="">選択</option>${opts}</select><select id="fb"><option value="">選択</option>${opts}</select></div>
@@ -324,15 +410,12 @@ function render(){
     S.fixed.map((f,i)=>`<div class="pl"><span style="flex:1;min-width:0">${n(f.a)} &amp; ${n(f.b)}</span><span class="mu" style="min-width:5.5em;text-align:right">ペアで${stP[kk(f.a,f.b)]||0}試合</span><button class="sm" onclick="S.fixed.splice(${i},1);mark();save();render()">削除</button></div>`).join('')+`</div>
     <div class="bar"><button class="pri" style="width:100%;font-size:1.2em;padding:.6em" onclick="openAdd()">＋ 参加者を追加</button></div>`;
   };
-  const v1=()=>`<div class="card"><textarea id="pn" rows="3" placeholder="名前を入力（複数の場合は、1行に1人）"></textarea><button class="pri" onclick="addP()">追加</button></div>
+  const v1=()=>`<div class="card"><textarea id="pn" rows="4" placeholder="名前を入力。複数の場合は、1行に1人。&#10;漢字を含む日本語の名前は、「山田太郎：やまだたろう」のように、読みも入力してください。"></textarea><button class="pri" onclick="addP()">追加</button></div>
     <div class="card"><button onclick="openBK()">名簿のバックアップ（書き出し）</button></div>
     <div class="card"><b>名簿 ${S.players.filter(p=>!p.g).length}人（全体 ${S.players.length} / 256）</b>
-    <span class="mu">サークルの登録メンバーです。今回の参加者はエントリータブで選びます</span>`+
-    S.players.filter(p=>!p.g).map(p=>`<div class="pl"><span>${esc(p.n)}</span><button class="sm" onclick="delP(${p.id})">削除</button></div>`).join('')+`</div>`;
+    <input id="rq" placeholder="名簿を検索" value="${esc(rq)}" oninput="rq=this.value;renderRL()"><span class="mu" id="rcnt"></span><div id="rlist" class="g2"></div></div>`;
   const seg=(k,ls)=>`<div class="seg">${ls.map((l,i)=>`<button class="${S[k]==i?'on':''}" onclick="S.${k}=${i};applyView();save();render()">${l}</button>`).join('')}</div>`;
   const v2=()=>{
-    const opts=S.players.filter(p=>p.e).map(p=>`<option value="${p.id}">${esc(p.n)}</option>`).join('');
-    const stP=stats(S.cur+1).P;
     return `<div class="card"><button class="pri" style="font-size:1.2em;padding:.6em" onclick="newSession()">新しい練習会を始める</button><span class="mu">今ある対戦表とエントリーを削除して、エントリー画面に進みます</span></div>
     <div class="card"><b>形式とコート数</b><div class="seg"><button class="${S.mode=='d'?'on':''}" onclick="S.mode='d';mark();save();render()">ダブルス</button><button class="${S.mode=='s'?'on':''}" onclick="S.mode='s';mark();save();render()">シングルス</button></div>
     <label>コート数 <input type="number" min="1" max="64" style="width:4em" value="${S.courts}" onchange="S.courts=Math.max(1,+this.value||1);mark();save();render()"></label>
@@ -341,6 +424,7 @@ function render(){
   };
   $('#app').innerHTML=`<div class="tabs">`+['対戦表','エントリー','名簿','設定'].map((t,i)=>`<button class="${tab==i?'on':''}" onclick="tab=${i};render()">${t}</button>`).join('')+`</div>`+[v0,ve,v1,v2][tab]()+`<div class="mu" style="text-align:center;padding:14px 0">© 2026 Yuji-dayo　<a href="#" onclick="showTerms();return false" style="color:inherit">利用条件</a></div>`;
   if(tab==1)renderPL();
+  if(tab==2)renderRL();
 }
 applyView();render();
 </script></body></html>
