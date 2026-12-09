@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- © 2026 Yuji-dayo. All rights reserved. -->
+<!-- © 2026 Yuji-dayo. All rights reserved. | index18 -->
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ピックルボール対戦表</title>
@@ -15,7 +15,13 @@ button,input,select,textarea{font:inherit;color:var(--tx);background:var(--card)
 input[type=checkbox]{width:1.2em;height:1.2em;padding:0;vertical-align:middle}
 button{cursor:pointer}button.on,button.pri{background:var(--ac);color:#fff;border-color:var(--ac)}
 button.sm{padding:.15em .6em;font-size:.8em}
-button:disabled{opacity:.4}summary{cursor:pointer;padding:.3em 0}
+button:disabled,select:disabled{opacity:.4;cursor:not-allowed}
+.roster-danger{color:#ba3838}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .roster-danger{color:#ff9999}}
+:root[data-theme="dark"] .roster-danger{color:#ff9999}
+.roster-sex-off{opacity:.5}
+.roster-check{display:flex;align-items:center;gap:.35em;min-width:0;overflow-wrap:anywhere}
+.roster-check input{flex:none}summary{cursor:pointer;padding:.3em 0}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:.8em;padding:.7em;margin-bottom:10px;display:flex;flex-direction:column;gap:.5em}
 .card.pg{flex-direction:row;align-items:center;justify-content:space-between;padding:.35em .6em}
 .row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
@@ -26,7 +32,14 @@ button:disabled{opacity:.4}summary{cursor:pointer;padding:.3em 0}
 .cn{background:var(--ac);color:#fff;border-radius:50%;min-width:1.6em;height:1.6em;display:grid;place-items:center;font-size:.9em;font-weight:900;flex:none}
 .side{flex:1;min-width:0;display:flex;flex-direction:column;gap:.25em}.vs{color:var(--mu);font-size:.7em;flex:none}
 .chip{width:100%;min-width:0;display:flex;align-items:center;justify-content:center;padding:.25em .1em;border-radius:.5em;text-align:center;font-size:calc(clamp(18px,2.6vw,40px)*var(--sc));line-height:1.25;overflow-wrap:anywhere;background:var(--rs)}
+/* Gender colors apply to match and rest name chips; selection always takes priority. */
+:root{--chip-m:#dceeff;--chip-f:#fce2ec}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--chip-m:#304b65;--chip-f:#623b4e}}
+:root[data-theme="dark"]{--chip-m:#304b65;--chip-f:#623b4e}
+.chip.sex-m{background:var(--chip-m)}
+.chip.sex-f{background:var(--chip-f)}
 .chip.sel{background:var(--sel);border-color:var(--sel)}
+.entry-sex-count{display:flex;align-items:center;gap:.65em;white-space:nowrap;font-size:clamp(11px,3.3vw,15px);font-weight:500;color:var(--mu)}
 .side .chip{height:3em}
 .nm{display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;max-width:100%}
 .rest{display:flex;flex-direction:row;flex-wrap:wrap;gap:.4em;align-items:center}
@@ -47,9 +60,12 @@ hr{border:0;border-top:1px solid var(--bd);width:100%}
 <body><div id="app"></div><div id="modal"></div><div id="cfm"></div>
 <script>
 const $=s=>document.querySelector(s);
-let S={players:[],fixed:[],rounds:[],courts:6,mode:'d',nid:1,cur:0,bn:20,auto:false,fs:2,fw:1,hist:[]},tab=3,sel=null,dopen=false,q='',rq='',rosterOpen=false,cfn=null;
+let S={players:[],fixed:[],rounds:[],courts:6,mode:'d',nid:1,cur:0,bn:20,auto:false,fs:2,fw:1,hist:[],preference:"base"},tab=3,sel=null,dopen=false,q='',rq='',rosterOpen=false,cfn=null;
+const rosterSelected=new Set();
 try{const t=localStorage.getItem('pbdraw');if(t)S=Object.assign(S,JSON.parse(t))}catch(e){}
-S.players.forEach(p=>{if(p.e===undefined)p.e=true});
+delete S.genderBalance;
+if(!["base","same","mix"].includes(S.preference))S.preference="base";
+S.players.forEach(p=>{if(p.e===undefined)p.e=true;delete p.y;if(!["m","f"].includes(p.sex))p.sex="u"});
 const save=()=>{try{localStorage.setItem('pbdraw',JSON.stringify(S))}catch(e){}};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const rnd=n=>Math.floor(Math.random()*n);
@@ -58,46 +74,83 @@ const kk=(a,b)=>a<b?a+'_'+b:b+'_'+a;
 const arr=(r,m,s)=>m<0?S.rounds[r].rest:S.rounds[r].m[m][s];
 const norm=s=>s.replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96)).replace(/\s/g,'').toLowerCase();
 const dkey=s=>s.replace(/\s/g,'');
-const hit=(p,k)=>norm(p.n).includes(k)||norm(p.y||'').includes(k);
-const GN=['アルファベット','日本語','台湾語','中国語','ハングル'];
-const COLL=['en','ja','zh-TW-u-co-zhuyin','zh-CN-u-co-pinyin','ko'].map(l=>{try{return new Intl.Collator(l,{numeric:true})}catch(e){return new Intl.Collator('ja',{numeric:true})}});
-let _cs=null;
-function charSets(){
-  if(_cs)return _cs;
+const hit=(p,k)=>norm(p.n).includes(k);
+// Sorting is based on the written name, not a person's nationality. No reading or language field.
+const NAME_COLL=['en','ja','zh-TW-u-co-zhuyin','zh-CN-u-co-pinyin','ja','ko'].map(l=>{try{return new Intl.Collator(l,{numeric:true,sensitivity:'base'})}catch(e){return new Intl.Collator('ja',{numeric:true,sensitivity:'base'})}});
+let nameCharSets=null;
+function getNameCharSets(){
+  if(nameCharSets)return nameCharSets;
   const mk=(label,l1,l2,rg)=>{
     const d=new TextDecoder(label),set=new Set();
     for(let a=l1;a<=l2;a++)for(const [t1,t2] of rg)for(let b=t1;b<=t2;b++){
       const c=d.decode(new Uint8Array([a,b]));
-      if(c.length==1&&c>='\u4E00'&&c<='\u9FFF')set.add(c);
+      if(/^\p{Script=Han}$/u.test(c))set.add(c);
     }
     return set;
   };
-  try{_cs={jp:mk('euc-jp',0xB0,0xF4,[[0xA1,0xFE]]),gb:mk('gbk',0xB0,0xF7,[[0xA1,0xFE]]),tw:mk('big5',0xA4,0xF9,[[0x40,0x7E],[0xA1,0xFE]])}}catch(e){_cs={}}
-  return _cs;
+  try{nameCharSets={jp:mk('euc-jp',0xB0,0xF4,[[0xA1,0xFE]]),gb:mk('gbk',0xB0,0xF7,[[0xA1,0xFE]]),tw:mk('big5',0xA4,0xF9,[[0x40,0x7E],[0xA1,0xFE]])}}catch(e){nameCharSets={}}
+  return nameCharSets;
 }
-function scriptOf(p){
-  const n=p.n;
-  if(/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]/.test(n))return 4;
-  if(/[\u3040-\u30FF\u31F0-\u31FF\uFF66-\uFF9F]/.test(n))return 1;
-  const han=[...n].filter(c=>c>='\u3400'&&c<='\u9FFF');
-  if(!han.length)return 0;
-  const cs=charSets();
-  if(!cs.jp||han.every(c=>cs.jp.has(c)))return 1;
-  const g=han.every(c=>cs.gb.has(c)),t=han.every(c=>cs.tw.has(c));
-  if(g&&!t)return 3;
-  if(t)return 2;
-  return 1;
+// Common traditional-form clues also shared by JIS. Use only for short Han names
+// with full Big5 coverage and no contradictory simplified-form evidence.
+// This is a written-name heuristic, not a nationality or language determination.
+const traditionalNameClues=new Set([..."陳張劉趙鄭黃吳謝許羅蘇蕭賴鍾鄧馮蔣韓葉彭曉彥瑋緯鈺鎮銘穎頴懿"]);
+function nameSortGroup(name){
+  const chars=[...name.normalize('NFKC').replace(/\s/g,'')];
+  const significant=chars.filter(c=>/\p{L}/u.test(c));
+  if(!significant.length)return 4;
+  if(/^\p{Script=Latin}$/u.test(significant[0]))return 0;
+  if(significant.some(c=>/\p{Script=Hangul}/u.test(c)))return 5;
+  if(significant.some(c=>/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(c)))return 1;
+  const han=significant.filter(c=>/\p{Script=Han}/u.test(c));
+  if(!han.length||han.length!==significant.length)return 4;
+  const cs=getNameCharSets();
+  if(!cs.jp||!cs.tw||!cs.gb)return 1;
+  // Inspect every Han character before selecting a group.
+  const evidence=han.map(c=>({jp:cs.jp.has(c),tw:cs.tw.has(c),gb:cs.gb.has(c),traditional:traditionalNameClues.has(c)}));
+  const full=k=>evidence.every(e=>e[k]);
+  const has=k=>evidence.some(e=>e[k]);
+  const simplified=evidence.some(e=>e.gb&&!e.tw&&!e.jp);
+  const traditional=evidence.some(e=>e.tw&&!e.gb&&!e.jp);
+  if(simplified&&!traditional&&full('gb'))return 3;
+  if(traditional&&!simplified&&full('tw'))return 2;
+  if(!full('jp')){
+    if(full('tw')&&!full('gb'))return 2;
+    if(full('gb')&&!full('tw'))return 3;
+  }
+  // Traditional forms shared by Japanese are only a limited heuristic.
+  if(han.length>=2&&han.length<=3&&full('tw')&&!full('gb')&&has('traditional'))return 2;
+  return 1; // Shared/ambiguous Han, including Japanese variant characters.
+}
+function compareNameChars(x,y,coll){
+  for(let i=0;i<Math.min(x.length,y.length);i++){
+    if(x[i]===y[i])continue;
+    const c=coll.compare(x[i],y[i]);
+    if(c)return c;
+    // Collation can treat distinct characters as equivalent. Break ties at
+    // this position (not at the end) so identical prefixes stay contiguous.
+    return x[i].codePointAt(0)-y[i].codePointAt(0);
+  }
+  return x.length-y.length;
 }
 function sortP(list){
-  const a=list.map(p=>({p,g:scriptOf(p),k:norm(p.y||p.n)}));
-  a.sort((x,y)=>x.g-y.g||COLL[x.g].compare(x.k,y.k)||x.p.id-y.p.id);
+  const a=list.map(p=>{
+    const g=nameSortGroup(p.n),k=norm(p.n.normalize('NFKC'));
+    const chars=[...p.n.normalize('NFKC').replace(/\s/g,'')];
+    return {p,g,chars,first:[...k][0]||'',rest:[...k].slice(1).join('')};
+  });
+  const groupRank=[0,1,2,4,3,5]; // Latin, Japanese, traditional Chinese, other, simplified Chinese, Hangul
+  a.sort((x,y)=>groupRank[x.g]-groupRank[y.g]||
+    ([1,2,3].includes(x.g)?compareNameChars(x.chars,y.chars,NAME_COLL[x.g]):
+      NAME_COLL[x.g].compare(x.first,y.first)||NAME_COLL[x.g].compare(x.rest,y.rest))||
+    x.p.id-y.p.id
+  );
   return a.map(x=>x.p);
 }
 const sortedRoster=()=>sortP(S.players.filter(p=>!p.g));
-const needY=(n,y)=>!y&&scriptOf({n})==1&&!/^[\u3040-\u30FF\u31F0-\u31FF\uFF66-\uFF9F\s・ー]+$/.test(n);
 function sigOf(r){
   const num=(a,b)=>a-b;
-  return r.m.map(m=>[...m.a,...m.b].sort(num).join(',')).sort().join('|')+'/'+[...r.rest].sort(num).join(',');
+  return r.m.map(m=>[m.a.slice().sort(num).join(','),m.b.slice().sort(num).join(',')].sort().join(':')).sort().join('|')+'/'+[...r.rest].sort(num).join(',');
 }
 function swDirty(){return !!S.sw&&S.sw.r<S.rounds.length&&sigOf(S.rounds[S.sw.r])!==S.sw.sig}
 function flushSw(){
@@ -133,7 +186,7 @@ function stats(n=S.rounds.length){
   return{P,O,G,R,L,X};
 }
 
-function genRound(){
+function genRoundLegacy(){
   const hw=histMaps(),{P,O,G,L,X}=stats(),dbl=S.mode=='d',rn=S.rounds.length+1;
   const pres=S.players.filter(p=>p.e&&p.on),ids=new Set(pres.map(p=>p.id));
   const used=new Set(),units=[];
@@ -199,6 +252,131 @@ function genRound(){
   S.rounds.push({m,rest});return true;
 }
 
+// Continuous gender coefficient, with a smooth cap for scarce minority players.
+function genderPenalty(pres){
+  const m=pres.filter(p=>p.sex==='m').length,f=pres.filter(p=>p.sex==='f').length,n=Math.min(m,f),r=n/Math.max(m,f,1);
+  if(n<=1)return 0;
+  const smooth=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)};
+  const low=Math.min(1,40*r**4),cap=n<=3?low*smooth((n-1)/2):low+(40-low)*smooth((n-3)/3);
+  return Math.min(r>=2/3?40*r:(80/3)*(r/(2/3))**4,cap);
+}
+// All entered participants, including temporarily absent players, must have a sex set.
+const unknownEntries=()=>S.players.filter(p=>p.e&&p.sex!=='m'&&p.sex!=='f');
+function preferenceAvailable(pres=S.players.filter(p=>p.e&&p.on)){
+  return S.mode==='d'&&pres.length>=4&&unknownEntries().length===0&&pres.every(p=>p.sex==='m'||p.sex==='f');
+}
+function preferenceWarning(people,cleared){
+  return (cleared?'性別未設定の参加者がいるため、試合形式の希望を解除しました。標準の組み合わせに戻ります。':'性別未設定の参加者がいるため、試合形式の希望を選択できません。')+'\n\n'+people.map(p=>p.n+'さん').join('\n')+'\n\n名簿で全員の性別を設定してから、改めて選択してください。';
+}
+function enforcePreference(){
+  if(S.preference==='base')return '';
+  const unknown=unknownEntries();
+  if(!unknown.length&&S.players.some(p=>p.e))return '';
+  S.preference='base';mark();save();
+  return unknown.length?preferenceWarning(unknown,true):'';
+}
+function setPreference(value,checked){
+  if(!['same','mix'].includes(value))return;
+  if(!checked){S.preference='base';mark();save();render();return;}
+  const unknown=unknownEntries();
+  if(S.mode!=='d'||!S.players.some(p=>p.e)){render();return;}
+  if(unknown.length){S.preference='base';mark();save();render();msg(preferenceWarning(unknown,false));return;}
+  S.preference=value;mark();save();render();
+}
+function genRound(){
+  if(S.mode!='d')return genRoundLegacy();
+  const hw=histMaps(),{P,O,G,L,X}=stats(),pres=S.players.filter(p=>p.e&&p.on),ids=new Set(pres.map(p=>p.id));
+  const penalty=genderPenalty(pres);
+  const sex=Object.fromEntries(pres.map(p=>[p.id,p.sex])),used=new Set(),units=[];
+  
+  const cap=Math.min(Math.max(1,Math.floor(S.courts))*4,Math.floor(pres.length/4)*4);if(!cap){msg('参加者が足りません');return false}
+  // Participation debt is computed only for rounds actually available. No new/returning-player bonus.
+  const debt=id=>Math.round((X[id]||0)*1e8)/1e8;
+  const threshold=pres.map(p=>debt(p.id)).sort((a,b)=>a-b)[cap-1];
+  const allowed=id=>debt(id)<=threshold,required=id=>debt(id)<threshold;
+  const restStreak=id=>{let n=0;for(let i=S.rounds.length-1;i>=0;i--){if(S.rounds[i].rest.includes(id))n++;else break}return n};
+  const playStreak=id=>{let n=0;for(let i=S.rounds.length-1;i>=0;i--){if(S.rounds[i].m.some(m=>m.a.includes(id)||m.b.includes(id)))n++;else break}return n};
+  const rank=id=>restStreak(id)*10-playStreak(id)+Math.random()*.01;
+  const rankMap=Object.fromEntries(pres.map(p=>[p.id,rank(p.id)]));
+  const cand=S.fixed.filter(f=>ids.has(f.a)&&ids.has(f.b)&&allowed(f.a)&&allowed(f.b)).map(f=>({f,c:P[kk(f.a,f.b)]||0,g:debt(f.a)+debt(f.b),r:Math.random()}));
+  cand.sort((a,b)=>a.c-b.c||a.g-b.g||a.r-b.r);
+  for(const {f} of cand)if(!used.has(f.a)&&!used.has(f.b)){used.add(f.a);used.add(f.b);units.push({m:[f.a,f.b],fx:1})}
+  for(const p of pres)if(!used.has(p.id))units.push({m:[p.id],fx:0});
+  // DP: exact capacity and debt threshold first, then maximize fixed pairs, then tie-break rest streak.
+  let dp=Array(cap+1).fill(null);dp[0]={score:0,ch:[]};
+  for(const u of units){const next=Array(cap+1).fill(null);for(let mask=0;mask<(1<<u.m.length);mask++){const p=u.m.filter((_,i)=>mask>>i&1);if(u.m.some(id=>required(id)&&!p.includes(id))||p.some(id=>!allowed(id)))continue;const full=u.fx&&p.length===2;const score=(full?100000:0)+p.reduce((a,id)=>a+rankMap[id],0);for(let k=0;k+p.length<=cap;k++)if(dp[k]){const j=k+p.length,sc=dp[k].score+score;if(!next[j]||sc>next[j].score)next[j]={score:sc,ch:p.length?[...dp[k].ch,{m:p,fx:full?1:0}]:dp[k].ch}}}dp=next;}
+  if(!dp[cap])throw Error('infeasible capacity');const ch=dp[cap].ch;
+  const playIds=new Set(ch.flatMap(u=>u.m));const teams=ch.filter(u=>u.fx).map(u=>({p:[...u.m],fx:1})),free=shuffle(ch.filter(u=>!u.fx).map(u=>u.m[0]));
+  for(let i=0;i<free.length;i+=2)teams.push({p:free.slice(i,i+2),fx:0});shuffle(teams);
+  const relaxed=[]; // registered fixed pairs are reported if one member plays without the other due to capacity/fairness
+  for(const u of units)if(u.fx&&u.m.filter(id=>playIds.has(id)).length===1)relaxed.push(u.m);
+  const fixedIds=new Set(S.fixed.flatMap(f=>[f.a,f.b]));
+  const bench=pres.filter(p=>!playIds.has(p.id)&&allowed(p.id)&&!fixedIds.has(p.id)).map(p=>({m:[p.id],fx:0}));
+  const playCost=id=>-2*Math.floor(rankMap[id]);
+  const recP=new Set(),recO=new Set();for(const r of S.rounds.slice(-2))for(const m of r.m){for(const a of [m.a,m.b])recP.add(kk(...a));for(const x of m.a)for(const y of m.b)recO.add(kk(x,y))}
+  // Partner diversity: coefficient 150 up to 18 players, fading to 100 at 24.
+  const strideDummy=100+50*Math.max(0,Math.min(1,(24-pres.length)/6));const pairCost={},oppCost={};for(const a of pres)for(const b of pres)if(a.id<b.id){const k=kk(a.id,b.id),p=(P[k]||0)+(hw.P[k]||0),o=(O[k]||0)+(hw.O[k]||0);pairCost[k]=p*p*(strideDummy)+p*5+(recP.has(k)?50:0);oppCost[k]=o*o*25+o+200*Math.max(0,(O[k]||0)-1)**2+(recO.has(k)?250:0)}
+  // Dense lookup tables avoid string construction in the 5,000 search iterations.
+  const stride=pres.length,ix=Object.create(null),pc=new Float64Array(stride*stride),oc=new Float64Array(stride*stride),fc=new Float64Array(stride),sx=new Int8Array(stride);
+  pres.forEach((p,i)=>{ix[p.id]=i;fc[i]=playCost(p.id);sx[i]=p.sex==='m'?1:p.sex==='f'?2:0;});
+  for(let i=0;i<stride;i++)for(let j=0;j<stride;j++){const k=kk(pres[i].id,pres[j].id);pc[i*stride+j]=pairCost[k]||0;oc[i*stride+j]=oppCost[k]||0;}
+  // Unknown gender is not penalized. Equal male/female counts across both teams is ideal.
+  const seen=new Uint16Array(stride*stride),burden=new Float64Array(stride);for(let i=0;i<stride;i++){let excess=0,encounters=0;for(let j=0;j<stride;j++){const n=O[kk(pres[i].id,pres[j].id)]||0;seen[i*stride+j]=n;excess+=Math.max(0,n-1);encounters+=n;}burden[i]=Math.max(0,excess-Math.max(0,encounters-(stride-1)));}const bonus=(i,x,y)=>{const k=(x>0?1:0)+(y>0?1:0);return (k===2?(25+25*Math.max(0,Math.min(1,(stride-12)/6))):0)+(5+5*Math.max(0,Math.min(1,(stride-12)/6)))*(2*burden[i]*k+k*k)};const countSex=Object.fromEntries([...Object.values(S.removedPlayers||{}),...S.players].map(p=>[p.id,p.sex])),numM=pres.filter(p=>p.sex==='m').length,numF=pres.filter(p=>p.sex==='f').length,pM=numM/(numM+numF||1),pF=1-pM,ratio=Math.min(numM,numF)/Math.max(1,numM,numF),targets=[2*pM*pF,pM*pM,pF*pF],counts=[0,0,0];
+  const pref=preferenceAvailable(pres)?S.preference:'base';
+  if(pref==='same'||pref==='mix'){
+    const x=targets[0],z=pref==='same'?0.4*x:x+0.8*(2*Math.min(pM,pF)-x);
+    targets.splice(0,3,z,pM-z/2,pF-z/2);
+  }
+  const type=(a,b)=>a===3&&b===3?0:a===2&&b===2?1:a===4&&b===4?2:-1;
+  for(const rr of S.rounds)for(const mt of rr.m){const aa=mt.a.map(id=>countSex[id]),bb=mt.b.map(id=>countSex[id]);if(aa.length===2&&bb.length===2&&[...aa,...bb].every(x=>x==='m'||x==='f')){const k=type(2+aa.filter(x=>x==='f').length,2+bb.filter(x=>x==='f').length);if(k>=0)counts[k]++;}}
+  const nc=teams.length/2,valid=counts[0]+counts[1]+counts[2];const known=(numM+numF)/pres.length;const gate=ratio>0?Math.min(1,penalty/(40*ratio)):0;
+  const t=Math.max(0,Math.min(1,(ratio-.5)/(2/3-.5))),smooth=t*t*(3-2*t);let weight=12*(Math.min(pres.length,36)/18)*ratio**4*gate*known*Math.max(0,Math.min(1,(pres.length-18)/18))**3*smooth;
+  // Only an explicit preference changes the existing ratio reward. No change to relationship costs.
+  // A continuous, bounded floor; r^4 and gate keep minority protection in force.
+  if(pref==='same'||pref==='mix'){
+    const floor=pref==='same'?12+24*Math.max(0,Math.min(1,(pres.length-18)/18)):24;
+    weight=Math.max(weight,floor*Math.min(1,pres.length/18)*ratio**4*gate);
+  }
+  const reward=targets.map((t,k)=>Array.from({length:nc},(_,j)=>weight*Math.max(0,Math.min(1,0.5+(t*(valid+nc)-counts[k]-j-0.5)/Math.max(1,nc)))));
+  const cost=()=>{let c=0,k0=0,k1=0,k2=0;for(let i=0;i<teams.length;i+=2){const A=teams[i],B=teams[i+1],a=ix[A.p[0]],b=ix[A.p[1]],d=ix[B.p[0]],e=ix[B.p[1]];let v=0;if(!A.fx)v+=pc[a*stride+b];if(!B.fx)v+=pc[d*stride+e];v+=oc[a*stride+d];v+=oc[a*stride+e];v+=oc[b*stride+d];v+=oc[b*stride+e];const ad=seen[a*stride+d],ae=seen[a*stride+e],bd=seen[b*stride+d],be=seen[b*stride+e];v+=bonus(a,ad,ae)+bonus(b,bd,be)+bonus(d,ad,bd)+bonus(e,ae,be);if(sx[a]&&sx[b]&&sx[d]&&sx[e]){const l=sx[a]+sx[b],r=sx[d]+sx[e];if(l===r){if(l===3)v-=reward[0][k0++];else if(l===2)v-=reward[1][k1++];else if(l===4)v-=reward[2][k2++];}else v+=penalty*(Math.abs(l-r)===2?Math.max(1, Math.min(pres.length,36)/9):1);}c+=v;c+=fc[a];c+=fc[b];c+=fc[d];c+=fc[e];}return c};
+  let cur=cost(),best=cur,bestT=teams.map(t=>({p:[...t.p],fx:t.fx}));
+  for(let it=0;it<5000;it++){
+    const i=rnd(teams.length),j=rnd(teams.length);let sw;const z=Math.random();
+    if(z<.25&&bench.length){const k=rnd(bench.length),u=bench[k],a=rnd(2);if(u.fx){continue}else{if(teams[i].fx||fixedIds.has(teams[i].p[a])||debt(teams[i].p[a])!==threshold)continue;sw=()=>{const old=teams[i].p[a];teams[i].p[a]=u.m[0];u.m[0]=old}}}
+    else if(i!=j&&z<.65){if(teams[i].fx||teams[j].fx)continue;const a=rnd(2),b=rnd(2);sw=()=>{[teams[i].p[a],teams[j].p[b]]=[teams[j].p[b],teams[i].p[a]]}}
+    else if(i!=j){sw=()=>{[teams[i],teams[j]]=[teams[j],teams[i]]}}else continue;
+    sw();const c=cost(),temp=it<4000?350*(1-it/4000):0;if(c<=cur||(temp>0&&Math.random()<Math.exp((cur-c)/temp))){cur=c;if(c<best){best=c;bestT=teams.map(t=>({p:[...t.p],fx:t.fx}))}}else sw();
+  }
+  // Optional local repair: no extra relationship cost or individual repeat burden.
+  // Enumerate one court (2 alternatives) or two courts (at most 315 partitions).
+  const core=(A,B)=>{const a=ix[A.p[0]],b=ix[A.p[1]],d=ix[B.p[0]],e=ix[B.p[1]],ad=seen[a*stride+d],ae=seen[a*stride+e],bd=seen[b*stride+d],be=seen[b*stride+e];return (A.fx?0:pc[a*stride+b])+(B.fx?0:pc[d*stride+e])+oc[a*stride+d]+oc[a*stride+e]+oc[b*stride+d]+oc[b*stride+e]+bonus(a,ad,ae)+bonus(b,bd,be)+bonus(d,ad,bd)+bonus(e,ae,be)};
+  const fixedKeys=new Set(S.fixed.map(f=>kk(f.a,f.b)));
+  const locked=t=>t.fx||fixedKeys.has(kk(...t.p));
+  const kind=(A,B)=>{const [a,b]=A.p.map(p=>sx[ix[p]]),[d,e]=B.p.map(p=>sx[ix[p]]);return a&&b&&d&&e?Math.abs(a+b-d-e):-1};
+  const quality=ts=>{let c=0,cross=0,triple=0,unknown=0,pairs=0;const by=new Map();for(let j=0;j<ts.length;j+=2){const A=ts[j],B=ts[j+1],k=kind(A,B);cross+=Number(k===2);triple+=Number(k===1);unknown+=Number(k===-1);c+=core(A,B);for(const [T,U] of [[A,B],[B,A]]){const [x,y]=T.p;const pn=P[kk(x,y)]||0;if(!locked(T))pairs+=pn;for(const id of T.p){const ns=U.p.map(v=>O[kk(id,v)]||0);by.set(id,{repeat:ns.filter(v=>v>0).length,max:Math.max(...ns),pair:locked(T)?0:pn});}}}return {c,cross,triple,unknown,pairs,by}};
+  let repairs=0;
+  if(penalty>0){
+    for(let j=0;j<bestT.length;j+=2){
+      const A=bestT[j],B=bestT[j+1];if(kind(A,B)!==2||locked(A)||locked(B))continue;
+      let option=null,bestDiff=Infinity,ties=0;
+      const check=(ts,old,k)=>{const q=quality(ts);if(q.cross>=old.cross||q.triple>old.triple||q.unknown!==old.unknown||q.c>old.c+1e-9||q.pairs>old.pairs)return;
+        // A repair must not increase any participant's repeat-opponent count,
+        // or their largest encounter count in this round.
+        for(const [id,v] of q.by){const o=old.by.get(id);if(v.repeat>o.repeat||v.max>o.max||v.pair>o.pair)return;}
+        const diff=q.c-old.c;if(diff<bestDiff-1e-9){bestDiff=diff;option={ts,k};ties=1;}else if(Math.abs(diff-bestDiff)<=1e-9&&Math.random()<1/(++ties))option={ts,k};
+      };
+      const [a,b]=A.p,[d,e]=B.p,old=quality([A,B]);
+      check([{p:[a,d],fx:0},{p:[b,e],fx:0}],old,-1);check([{p:[a,e],fx:0},{p:[b,d],fx:0}],old,-1);
+      for(let k=0;k<bestT.length;k+=2){if(k===j)continue;const original=[A,B,bestT[k],bestT[k+1]],q=quality(original),protectedTeams=original.filter(locked),free=original.filter(t=>!locked(t)).flatMap(t=>t.p);
+        const enumerate=(ps,ts)=>{if(!ps.length){for(const [i,h,l,m] of [[0,1,2,3],[0,2,1,3],[0,3,1,2]]){const cand=[ts[i],ts[h],ts[l],ts[m]];if(kind(cand[0],cand[1])===2&&kind(cand[2],cand[3])!==2){[cand[0],cand[2]]=[cand[2],cand[0]];[cand[1],cand[3]]=[cand[3],cand[1]];}if(kind(cand[0],cand[1])!==2)check(cand,q,k);}return;}for(let i=1;i<ps.length;i++)enumerate(ps.filter((_,h)=>h!==0&&h!==i),[...ts,{p:[ps[0],ps[i]],fx:0}]);};
+        enumerate(free,protectedTeams);
+      }
+      if(option){bestT[j]=option.ts[0];bestT[j+1]=option.ts[1];if(option.k>=0){bestT[option.k]=option.ts[2];bestT[option.k+1]=option.ts[3];}repairs++;}
+    }
+  }
+  const m=[];for(let i=0;i<bestT.length;i+=2)m.push({a:bestT[i].p,b:bestT[i+1].p});const play=new Set(m.flatMap(t=>[...t.a,...t.b]));S.rounds.push({m,...(repairs?{repairs}:{}),rest:shuffle(pres.filter(p=>!play.has(p.id)).map(p=>p.id)),...(relaxed.length?{relaxed}: {})});return true;
+}
+
 function histMaps(){
   const h=S.hist||[],cnt={},rec={},P={},O={};
   for(let i=h.length-1;i>=0;i--)for(const id of h[i].part){cnt[id]=(cnt[id]||0)+1;if(cnt[id]<=5)(rec[id]=rec[id]||new Set()).add(i)}
@@ -235,7 +413,7 @@ function recordSession(){
   pruneHist();
 }
 function openBK(){
-  const names=sortedRoster().map(p=>p.n+(p.y?'：'+p.y:needY(p.n,'')?'：':'')).join('\n');
+  const names=sortedRoster().map(p=>p.n+'\t'+sexLabel(p.sex)).join('\n');
   $('#modal').innerHTML=`<div class="ov" onclick="if(event.target==this)closeAdd()"><div class="pop"><div class="row"><b style="font-size:1.2em">名簿のバックアップ</b><button class="pri" onclick="closeAdd()">閉じる</button></div>
   <span class="mu">下の名簿を、すべてコピーして、メモ帳アプリやテキストファイルに保存してください</span><textarea id="bkout" rows="10" readonly onclick="this.select()">${esc(names)}</textarea><button class="pri" onclick="copyBK()">コピー</button></div></div>`;
 }
@@ -258,6 +436,8 @@ function mark(){if(S.rounds.length>S.cur+1)S.pend=Math.min(S.pend==null?1e9:S.pe
 function goR(i){if(i>S.cur){flushSw();if(S.pend!=null)after(S.pend)}S.cur=Math.max(0,Math.min(S.rounds.length-1,i));sel=null;save();render()}
 function redo(){flushSw();after();save();render()}
 function pick(r,m,s,i){
+  const live=id=>S.players.some(p=>p.id===id);
+  if(!live(arr(r,m,s)[i])||(sel&&sel.r===r&&!live(arr(r,sel.m,sel.s)[sel.i]))){sel=null;render();return msg('名簿から削除された人は入れ替えできません。');}
   if(sel&&sel.r==r){
     if(!(sel.m==m&&sel.s==s&&sel.i==i)){
       const A=arr(r,sel.m,sel.s),B=arr(r,m,s);
@@ -270,34 +450,114 @@ function pick(r,m,s,i){
   render();
 }
 
-function refresh(){render();if($('#mlist'))renderML()}
+function refresh(){const warning=enforcePreference();render();if($('#mlist'))renderML();if(warning)msg(warning)}
+const sexLabel=v=>v=='m'?'男性':v=='f'?'女性':'未設定';
+const sexSelect=(id,v='u')=>`<select id="${id}" aria-label="性別">${['u','m','f'].map(x=>`<option value="${x}" ${x==v?'selected':''}>${sexLabel(x)}</option>`).join('')}</select>`;
+// Bulk import: any explicitly tagged line disables the common sex selector.
+// In a mixed tagged/untagged paste, untagged names are registered as unknown.
+function parseRosterInput(raw){
+  return raw.split('\n').map(x=>x.trim()).filter(Boolean).map(raw=>{
+    const parts=raw.split('\t'),tag=parts.length===2?parts[1].trim():'';
+    const tagged=parts.length===2&&parts[0].trim()!==''&&['男性','女性','未設定'].includes(tag);
+    return {raw,name:tagged?parts[0].trim():raw,tagged,sex:tagged?({男性:'m',女性:'f',未設定:'u'}[tag]):'u'};
+  });
+}
+function syncRosterSex(){
+  const input=$('#pn'),select=$('#psx'),label=$('#psxLabel'),note=$('#psxNote');
+  if(!input||!select)return;
+  const tagged=parseRosterInput(input.value).some(p=>p.tagged);
+  select.disabled=tagged;
+  if(tagged)select.value='u';
+  if(label)label.classList.toggle('roster-sex-off',tagged);
+  if(note)note.textContent=tagged?'入力欄の性別を使用します。性別の記載がない行は「未設定」で登録されます。':'複数の名前を入力した場合、ここで選んだ性別が全員に適用されます。';
+}
 function addP(){
-  const ls=$('#pn').value.split('\n').map(x=>x.trim()).filter(Boolean),keep=[],dn=[],nn=[];
+  const ls=parseRosterInput($('#pn').value),keep=[],dn=[];
+  const tagged=ls.some(p=>p.tagged),common=tagged?'u':$('#psx').value;
   const seen=new Set(S.players.map(p=>dkey(p.n)));
   let full=false;
-  for(const line of ls){
-    const m=line.match(/^(.*?)\s*[：:]\s*(.*)$/),v=m?m[1].trim():line,y=m?m[2].trim():'';
-    if(!v)continue;
-    const k=dkey(v);
-    if(seen.has(k)){keep.push(line);dn.push(v);continue}
-    if(!m&&needY(v,y)){keep.push(line);nn.push(v);continue}
-    if(S.players.length>=256){full=true;keep.push(line);continue}
-    seen.add(k);const p={id:S.nid++,n:v,on:true,e:false};if(y)p.y=y;S.players.push(p);
+  for(const v of ls){
+    const name=v.name,sex=v.tagged?v.sex:common,k=dkey(name);
+    if(seen.has(k)){keep.push(v.raw);dn.push(name);continue}
+    if(S.players.length>=256){full=true;keep.push(v.raw);continue}
+    seen.add(k);S.players.push({id:S.nid++,n:name,sex,on:true,e:false});
   }
   save();render();
-  const t=$('#pn');t.value=keep.join('\n');t.focus();
+  const t=$('#pn');t.value=keep.join('\n');
+  if(keep.length)$('#psx').value=common;
+  syncRosterSex();t.focus();
   const parts=[];
   if(dn.length)parts.push('以下は既に名簿に登録されています。\n'+dn.map(x=>x+'さん').join('\n'));
-  if(nn.length)parts.push('以下は、読みが必要です。「山田太郎：やまだたろう」のように入力してください。\n'+nn.map(x=>x+'さん').join('\n'));
   if(full)parts.push('256人までです。入りきらない名前は、入力欄に残しています');
   if(parts.length)msg(parts.join('\n\n'));
 }
-function delP(id){
-  const p=S.players.find(p=>p.id==id);
-  ask(`${p.n}さんを名簿から削除しますか？`,()=>{
-    S.players=S.players.filter(p=>p.id!=id);
-    S.fixed=S.fixed.filter(f=>f.a!=id&&f.b!=id);histDrop(id);save();render();
-  });
+// Protect entered people referenced by any round, including rest. Departed people may be deleted.
+function rosterScheduledIds(){
+  return new Set(S.rounds.flatMap(r=>[...r.rest,...r.m.flatMap(m=>[...m.a,...m.b])]));
+}
+function rosterNames(people){return people.map(p=>p.n+'さん').join('、')}
+function deleteRoster(ids,all=false){
+  if(all&&S.rounds.length)return msg('対戦中です。対戦表があるため名簿の全削除はできません。\n\n練習会終了後に「新しい練習会を始める」か、対戦表を削除してから操作してください。');
+  const wanted=new Set(ids),people=S.players.filter(p=>!p.g&&wanted.has(p.id));
+  if(!people.length)return;
+  const scheduled=rosterScheduledIds(),blocked=people.filter(p=>p.e&&scheduled.has(p.id));
+  const available=people.filter(p=>!p.e||!scheduled.has(p.id));
+  const entered=available.filter(p=>p.e);
+  const needsConfirm=new Set(entered.map(p=>p.id)),ordinary=available.filter(p=>!needsConfirm.has(p.id));
+  const lines=[];
+  if(blocked.length)lines.push(rosterNames(blocked)+'は対戦表に名前があるため削除できません。');
+  if(!available.length)return msg(lines.join('\n\n'));
+  if(ordinary.length)lines.push((all?'名簿の全'+ordinary.length+'人':rosterNames(ordinary))+'を名簿から削除しますか？');
+  if(entered.length)lines.push(...entered.map(p=>p.n+'さんはエントリーされていますが消しますか？'));
+  const fixed=available.filter(p=>S.fixed.some(f=>f.a===p.id||f.b===p.id));
+  if(fixed.length)lines.push(rosterNames(fixed)+'の関連する固定ペアも解除されます。');
+  lines.push('削除した名簿・関連する過去の練習会履歴は元に戻せません。');
+  if(S.rounds.length&&entered.length)lines.push('表示中の戦までは維持し、変更は次戦以降に反映します。');
+  const run=list=>commitRosterDeletion(list.map(p=>p.id));
+  ask(lines.join('\n\n'),()=>run(available),all?'全削除する':entered.length&&ordinary.length?'削除可能な人を全員削除':'削除する');
+  // Declining entered/scheduled people must not force the user to reselect ordinary names.
+  if(entered.length&&ordinary.length){
+    const buttons=$('#cfm .pop .row');
+    const b=document.createElement('button');b.textContent='他の人のみ削除';b.style.flex='1';
+    b.onclick=()=>{cfmNo();run(ordinary)};buttons.insertBefore(b,buttons.lastElementChild);
+  }
+}
+function commitRosterDeletion(ids){
+  const wanted=new Set(ids),scheduled=rosterScheduledIds();
+  const people=S.players.filter(p=>!p.g&&wanted.has(p.id)&&(!p.e||!scheduled.has(p.id)));
+  if(!people.length)return;
+  const remove=new Set(people.map(p=>p.id));
+  // Do not allow a bulk selection to bypass the full-roster protection.
+  if(S.rounds.length&&S.players.filter(p=>!p.g).every(p=>remove.has(p.id)))return msg('対戦中です。対戦表があるため名簿の全削除はできません。');
+  const futureAffected=people.some(p=>p.e||scheduled.has(p.id));
+  for(const p of people){
+    if(scheduled.has(p.id)){
+      S.removedPlayers=S.removedPlayers||{};
+      S.removedPlayers[p.id]={id:p.id,n:p.n,sex:p.sex};
+    }
+    histDrop(p.id);rosterSelected.delete(p.id);
+  }
+  S.players=S.players.filter(p=>!remove.has(p.id));
+  S.fixed=S.fixed.filter(f=>!remove.has(f.a)&&!remove.has(f.b));
+  pruneHist();if(futureAffected)mark();sel=null;save();refresh();
+}
+function delP(id){deleteRoster([id])}
+function deleteSelectedRoster(){deleteRoster([...rosterSelected])}
+function deleteAllRoster(){deleteRoster(S.players.filter(p=>!p.g).map(p=>p.id),true)}
+function selectRoster(id,checked){
+  if(checked&&S.players.some(p=>!p.g&&p.id===id))rosterSelected.add(id);else rosterSelected.delete(id);
+  updateRosterSelection();
+}
+function clearRosterSelection(){rosterSelected.clear();renderRL()}
+function updateRosterSelection(){
+  const roster=S.players.filter(p=>!p.g),valid=new Set(roster.map(p=>p.id));
+  for(const id of rosterSelected)if(!valid.has(id))rosterSelected.delete(id);
+  const visible=roster.filter(p=>hit(p,norm(rq))),selected=visible.filter(p=>rosterSelected.has(p.id)).length;
+  const del=$('#rosterDeleteSelected'),clear=$('#rosterClearSelection'),count=$('#rosterSelectedCount'),delAll=$('#rosterDeleteAll');
+  if(del)del.disabled=!rosterSelected.size;
+  if(clear)clear.disabled=!rosterSelected.size;
+  if(count)count.textContent=rosterSelected.size+'人選択中'+(rosterSelected.size>selected?'（表示外'+(rosterSelected.size-selected)+'人）':'');
+  if(delAll)delAll.disabled=!roster.length;
 }
 function tog(id){const p=S.players.find(p=>p.id==id);p.on=!p.on;mark();save();refresh()}
 function setE(id,v){const p=S.players.find(p=>p.id==id);p.e=v;if(v)p.on=true;mark();save();refresh()}
@@ -310,25 +570,22 @@ function entAll(){
   S.players.forEach(p=>{if(!p.g&&hit(p,k)){p.e=true;p.on=true}});
   mark();save();refresh();
 }
-function regG(id){const p=S.players.find(p=>p.id==id);if(needY(p.n,p.y))return openEdit(id,true);p.g=false;save();refresh()}
+function regG(id){const p=S.players.find(p=>p.id==id);p.g=false;save();refresh()}
 function addSpot(){
-  const line=$('#sn').value.trim(),reg=$('#sr').checked;
-  if(!line)return;
-  const m=line.match(/^(.*?)\s*[：:]\s*(.*)$/),v=m?m[1].trim():line,y=m?m[2].trim():'';
+  const v=$('#sn').value.trim(),reg=$('#sr').checked;
   if(!v)return;
   const ex=S.players.find(p=>dkey(p.n)==dkey(v));
   if(ex)return msg('同じ名前の人がすでにいます。名簿の人なら、検索から選んでください。別の人なら、違う名前で追加してください');
-  if(reg&&!m&&needY(v,y))return msg('名簿に登録するときは、読みが必要です。「山田太郎：やまだたろう」のように入力してください');
   if(S.players.length>=256)return msg('256人までです');
-  const p={id:S.nid++,n:v,on:true,e:true,g:!reg};if(y)p.y=y;S.players.push(p);
+  S.players.push({id:S.nid++,n:v,sex:$("#ssx").value,on:true,e:true,g:!reg});
   mark();save();$('#sn').value='';refresh();$('#sn').focus();
 }
 function openAdd(){
   q='';rosterOpen=false;
   $('#modal').innerHTML=`<div class="ov" onclick="if(event.target==this)closeAdd()"><div class="pop"><div class="row"><b style="font-size:1.2em">参加者を追加</b><button class="pri" onclick="closeAdd()">閉じる</button></div>
   <input id="qs" placeholder="名簿から名前で検索" oninput="q=this.value;renderML()"><div id="mlist"></div><hr>
-  <b>スポット参加（名簿にない人）</b><div class="row"><input id="sn" placeholder="名前（読みを入れる場合は 山田太郎：やまだたろう）" style="flex:1" onkeydown="if(event.key=='Enter')addSpot()"><button class="pri" onclick="addSpot()">追加</button></div>
-  <label><input type="checkbox" id="sr"> 名簿に登録する</label></div></div>`;
+  <b>スポット参加（名簿にない人）</b><div class="row"><input id="sn" placeholder="名前" style="flex:1" onkeydown="if(event.key=='Enter')addSpot()"><button class="pri" onclick="addSpot()">追加</button></div>
+  <label>性別 ${sexSelect("ssx")}</label><label><input type="checkbox" id="sr"> 名簿に登録する</label></div></div>`;
   renderML();
 }
 function closeAdd(){$('#modal').innerHTML='';render()}
@@ -342,29 +599,29 @@ function renderML(){
 function renderPL(){
   const el=$('#plist');if(!el)return;
   const E=sortP(S.players.filter(p=>p.e)),st=stats(S.cur+1);
-  el.innerHTML=`<div class="row"><b style="font-size:1.1em">エントリー ${E.length}人（参加中 ${E.filter(p=>p.on).length}人）</b></div><span class="mu">チェックを外す＝一時離脱（トイレ・休憩など）／「帰宅」＝戻らない</span>`+'<div class="g2">'+
-    (E.map(p=>`<div class="pl${p.on?'':' off'}"><label><input type="checkbox" ${p.on?'checked':''} onchange="tog(${p.id})"> ${esc(p.n)}${p.g?' <span class="mu">（スポット）</span>':''}${p.on?'':' <span class="mu">（離脱中）</span>'}</label><span class="mu">${st.G[p.id]||0}試合・休${st.R[p.id]||0}</span>${p.g?`<button class="sm" onclick="regG(${p.id})">名簿に登録</button>`:''}<button class="sm" onclick="leave(${p.id})">帰宅</button></div>`).join('')||'<span class="mu">まだエントリーがありません。下の「参加者を追加」から追加してください</span>')+'</div>';
+  const active=E.filter(p=>p.on),male=active.filter(p=>p.sex==='m').length,female=active.filter(p=>p.sex==='f').length,unknown=active.length-male-female;
+  el.innerHTML=`<div class="row"><b style="font-size:1.1em">エントリー ${E.length}人（参加中 ${active.length}人）</b></div><div class="entry-sex-count" aria-label="参加中の性別内訳"><span>男性 ${male}人</span><span>／</span><span>女性 ${female}人</span><span>／</span><span>未設定 ${unknown}人</span></div><span class="mu">チェックを外す＝一時離脱（トイレ・休憩など）／「帰宅」＝戻らない</span>`+'<div class="g2">'+
+    (E.map(p=>`<div class="pl${p.on?'':' off'}"><label><input type="checkbox" ${p.on?'checked':''} onchange="tog(${p.id})"> ${esc(p.n)}${p.g?' <span class="mu">（スポット）</span>':''}${p.on?'':' <span class="mu">（離脱中）</span>'}</label><span class="mu">${st.G[p.id]||0}試合・休${st.R[p.id]||0}</span>${p.g?`<button class="sm" onclick="openEdit(${p.id},true)">名簿に登録</button>`:''}<button class="sm" onclick="leave(${p.id})">帰宅</button></div>`).join('')||'<span class="mu">まだエントリーがありません。下の「参加者を追加」から追加してください</span>')+'</div>';
 }
 
 function renderRL(){
   const el=$('#rlist');if(!el)return;
   const k=norm(rq),m=sortedRoster().filter(p=>hit(p,k)),c=$('#rcnt');
   if(c)c.innerHTML=k?`${m.length}人を表示`:'';
-  el.innerHTML=m.map(p=>`<div class="pl"><span>${esc(p.n)}${p.y?` <span class="mu">（${esc(p.y)}）</span>`:''}</span><span><button class="sm" onclick="openEdit(${p.id})">修正</button> <button class="sm" onclick="delP(${p.id})">削除</button></span></div>`).join('')||'<span class="mu">該当する人がいません</span>';
+  el.innerHTML=m.map(p=>`<div class="pl"><label class="roster-check"><input type="checkbox" data-roster-id="${p.id}" ${rosterSelected.has(p.id)?'checked':''} onchange="selectRoster(${p.id},this.checked)"><span>${esc(p.n)} <span class="mu">${sexLabel(p.sex)}</span></span></label><span><button class="sm" onclick="openEdit(${p.id})">修正</button> <button class="sm" onclick="delP(${p.id})">削除</button></span></div>`).join('')||'<span class="mu">該当する人がいません</span>';
+  updateRosterSelection();
 }
 function openEdit(id,reg){
   const p=S.players.find(p=>p.id==id);
-  $('#modal').innerHTML=`<div class="ov" onclick="if(event.target==this)closeAdd()"><div class="pop"><div class="row"><b style="font-size:1.2em">${reg?'名簿に登録':'名前の修正'}</b><button onclick="closeAdd()">閉じる</button></div>
+  $('#modal').innerHTML=`<div class="ov" onclick="if(event.target==this)closeAdd()"><div class="pop"><div class="row"><b style="font-size:1.2em">名簿の修正</b><button onclick="closeAdd()">閉じる</button></div>
   <span class="mu">名前</span><input id="en" value="${esc(p.n)}">
-  <span class="mu">${reg||needY(p.n,p.y)?'読み（必要です）':'読み（任意。入れると、その読みの順に並びます）'}</span><input id="ey" value="${esc(p.y||'')}">
-  <button class="pri" onclick="saveEdit(${id},${!!reg})">${reg?'登録':'保存'}</button></div></div>`;
+  <label>性別 ${sexSelect("esx",p.sex)}</label><button class="pri" onclick="saveEdit(${id},${!!reg})">${reg?'登録':'保存'}</button></div></div>`;
 }
 function saveEdit(id,reg){
-  const p=S.players.find(p=>p.id==id),v=$('#en').value.trim(),y=$('#ey').value.trim();
+  const p=S.players.find(p=>p.id==id),v=$('#en').value.trim();
   if(!v)return msg('名前を入力してください');
-  if(needY(v,y))return msg('読みを入れてください。「山田太郎：やまだたろう」のように、読みを入力します');
   if(S.players.some(x=>x.id!=id&&dkey(x.n)==dkey(v)))return msg('同じ名前の人がすでにいます。違う名前にしてください');
-  p.n=v;p.y=y;delete p.l;if(reg)p.g=false;save();closeAdd();
+  p.n=v;if(p.sex!==$("#esx").value){p.sex=$("#esx").value;mark()}delete p.y;delete p.l;if(reg)p.g=false;const warning=enforcePreference();save();closeAdd();if(warning)msg(warning);
 }
 function showTerms(){
   $('#cfm').innerHTML=`<div class="ov"><div class="pop"><b style="font-size:1.2em">利用条件</b><div style="font-weight:500;font-size:.9em"><p style="margin:.3em 0">1. 本ツールの著作権は、作者（Yuji-dayo）に帰属します。</p><p style="margin:.3em 0">2. 横濱ピックルボール倶楽部でのサークル活動での利用は、無料です。</p><p style="margin:.3em 0">3. ソースコードや画面デザインの、無断での転載・再配布・販売、および自作として公開することは、禁止します。</p><p style="margin:.3em 0">4. 対戦表は、できる限り偏りが出にくいように作りますが、結果を保証するものではありません。利用によって生じた損害や不利益について、作者は責任を負いません。</p><p style="margin:.3em 0">5. 入力した名前などのデータは、外部に送信されず、お使いのブラウザの中にだけ保存されます。ブラウザの閲覧データを消すと、データも消えます。</p><p style="margin:.3em 0">6. 内容は、予告なく変更したり、提供を終了したりすることがあります。</p></div><button class="pri" onclick="cfmNo()">閉じる</button></div></div>`;
@@ -376,17 +633,17 @@ function addF(){
   if(S.fixed.some(f=>(f.a==a&&f.b==b)||(f.a==b&&f.b==a)))return msg('そのペアは、すでに登録されています');
   S.fixed.push({a,b});mark();save();render();
 }
-function resetR(){ask('対戦表を削除します。よろしいですか？',()=>{S.rounds=[];S.cur=0;S.pend=null;S.sw=null;sel=null;save();render()},'削除する')}
+function resetR(){ask('対戦表を削除します。よろしいですか？',()=>{S.rounds=[];S.removedPlayers={};S.cur=0;S.pend=null;S.sw=null;sel=null;save();render()},'削除する')}
 function newSession(){
   recordSession();
   S.players=S.players.filter(p=>!p.g);
   S.players.forEach(p=>{p.e=false;p.on=true});
-  S.fixed=[];S.rounds=[];S.cur=0;S.pend=null;S.sw=null;sel=null;tab=1;save();render();
+  S.fixed=[];S.rounds=[];S.removedPlayers={};rosterSelected.clear();S.cur=0;S.pend=null;S.sw=null;S.preference="base";sel=null;tab=1;save();render();
 }
 
 function render(){
-  const pm=new Map(S.players.map(p=>[p.id,p])),n=id=>esc(pm.has(id)?pm.get(id).n:'?');
-  const chip=(r,m,s,i,x)=>`<button class="chip${sel&&sel.r==r&&sel.m==m&&sel.s==s&&sel.i==i?' sel':''}" onclick="pick(${r},${m},'${s}',${i})"><span class="nm">${n(x)}</span></button>`;
+  const pm=new Map([...Object.values(S.removedPlayers||{}),...S.players].map(p=>[p.id,p])),n=id=>esc(pm.has(id)?pm.get(id).n:'?');
+  const chip=(r,m,s,i,x)=>`<button class="chip${pm.get(x)?.sex==='m'?' sex-m':pm.get(x)?.sex==='f'?' sex-f':''}${sel&&sel.r==r&&sel.m==m&&sel.s==s&&sel.i==i?' sel':''}" onclick="pick(${r},${m},'${s}',${i})"><span class="nm">${n(x)}</span></button>`;
   const side=(r,m,s,a)=>`<div class="side">${a.map((x,i)=>chip(r,m,s,i,x)).join('')}</div>`;
   const grid=r=>{
     const C=r.m.length,two=C>=4;
@@ -396,35 +653,38 @@ function render(){
   const v0=()=>{
     const T=S.rounds.length,r=S.rounds[S.cur],c=S.players.filter(p=>p.e&&p.on).length,more=S.cur<T-1,E=sortP(S.players.filter(p=>p.e));
     return (T
-      ?`<div class="card pg"><button onclick="goR(${S.cur-1})"${S.cur?'':' disabled'}>◀ 前</button><span><b style="font-size:1.3em">第${S.cur+1}戦</b> <span class="mu">/ 全${T}戦・参加中${c}人</span></span><button onclick="goR(${S.cur+1})"${more?'':' disabled'}>次 ▶</button></div>`+(more&&(S.pend!=null||swDirty())?`<div class="mu" style="margin:-4px 0 8px;text-align:center">変更があります。「次 ▶」を押すと、次の戦から反映されます</div>`:'')+grid(r)+(r.rest.length?`<div class="card rest"><span class="mu">休憩</span>${r.rest.map((x,i)=>chip(S.cur,-1,'a',i,x)).join('')}</div>`:'')
+      ?`<div class="card pg"><button onclick="goR(${S.cur-1})"${S.cur?'':' disabled'}>◀ 前</button><span><b style="font-size:1.3em">第${S.cur+1}戦</b> <span class="mu">/ 全${T}戦・参加中${c}人</span></span><button onclick="goR(${S.cur+1})"${more?'':' disabled'}>次 ▶</button></div>`+(more&&(S.pend!=null||swDirty())?`<div class="mu" style="margin:-4px 0 8px;text-align:center">変更があります。「次 ▶」を押すと、次の戦から反映されます</div>`:'')+grid(r)+(r.relaxed?.length?`<div class="card mu">プレー回数の公平性またはコート確保のため、今回は一部の固定ペア（${r.relaxed.map(p=>p.map(n).join(' &amp; ')).join('、')}）を一時的に解除しました。登録内容は変更していません。</div>`:'')+(r.rest.length?`<div class="card rest"><span class="mu">休憩</span>${r.rest.map((x,i)=>chip(S.cur,-1,'a',i,x)).join('')}</div>`:'')
       :`<div class="card"><b>対戦表がありません</b><span class="mu">下の「作成する対戦数」を決めて「一括作成」を押してください（参加中${c}人）</span></div>`)+
-    `<div class="card"><div class="row"><label>作成する対戦数 <input type="number" id="bn" min="1" max="100" style="width:4em" value="${S.bn}"></label><button class="pri" onclick="gen($('#bn').value)">${T?'さらに追加':'一括作成'}</button></div><span class="mu">名前を2回タップすると入れ替えできます（コート間・休憩との入れ替えも可）</span></div>`+
+    `<div class="card"><div class="row"><label>作成する対戦数 <input type="number" id="bn" min="1" max="100" style="width:4em" value="${S.bn}"></label><button class="pri" onclick="gen($('#bn').value)">${T?'さらに追加':'一括作成'}</button></div><span class="mu">入れ替えたい人の名前をそれぞれタップしてください（コート間・休憩との入れ替えも可）</span></div>`+
     (T?`<div class="card">${more?`<button onclick="redo()">第${S.cur+2}戦以降を作り直す</button>`:''}<details ${dopen?'open':''} ontoggle="dopen=this.open"><summary>離脱・復帰の切り替え${more?`（「次 ▶」を押すと、次の戦から反映されます）`:''}</summary>${E.map(p=>`<div class="pl${p.on?'':' off'}"><label><input type="checkbox" ${p.on?'checked':''} onchange="tog(${p.id})"> ${esc(p.n)}</label></div>`).join('')}</details></div>`:'')+(T?`<div class="card"><button onclick="resetR()">対戦表を削除</button></div>`:'');
   };
   const ve=()=>{
     const opts=sortP(S.players.filter(p=>p.e)).map(p=>`<option value="${p.id}">${esc(p.n)}</option>`).join('');
     const stP=stats(S.cur+1).P;
+    const entryCount=S.players.filter(p=>p.e).length,activeCount=S.players.filter(p=>p.e&&p.on).length,unknown=unknownEntries(),disabled=S.mode!=='d'||!entryCount;
     return `<div class="card" id="plist"></div>
+    <div class="card"><b>試合形式の希望（任意）</b><label><input id="prefSame" type="checkbox" ${S.preference==='same'?'checked':''} ${disabled?'disabled':''} onchange="setPreference('same',this.checked)"> 男ダブ・女ダブ多め</label><label><input id="prefMix" type="checkbox" ${S.preference==='mix'?'checked':''} ${disabled?'disabled':''} onchange="setPreference('mix',this.checked)"> ミックスダブルス多め</label><span class="mu">どちらか一方のみ選択できます。両方OFFで標準。希望する形式を増やすための設定で、他の形式を禁止するものではありません。人数や男女比によって効果は異なります。</span>${S.mode!=='d'?'<span class="mu">シングルスでは利用できません。</span>':!entryCount?'<span class="mu">参加者をエントリーしてから選択できます。</span>':unknown.length?'<span class="mu">性別未設定の参加者がいます。全員の性別設定が必要です。</span>':activeCount<4?'<span class="mu">参加中の人数が4人以上になった時点で反映されます。</span>':''}</div>
     <div class="card"><b>固定ペア（ダブルス）</b><div class="row"><select id="fa"><option value="">選択</option>${opts}</select><select id="fb"><option value="">選択</option>${opts}</select></div>
-    <span class="mu">同じ人が複数の人と組む場合は、「AさんとBさん」「AさんとCさん」のように、ペアを追加してください。ペアごとの試合数が、均等になるように使います</span><button class="pri" onclick="addF()">固定ペアを追加</button>`+
+    <span class="mu">同じ人が複数の人と組む場合は、「AさんとBさん」「AさんとCさん」のように、ペアを追加してください。ペアごとの試合数が、均等になるように使います。コートの確保やプレー回数の公平性のため、必要な場合に限り一時的に別のペアでプレーすることがあります</span><button class="pri" onclick="addF()">固定ペアを追加</button>`+
     S.fixed.map((f,i)=>`<div class="pl"><span style="flex:1;min-width:0">${n(f.a)} &amp; ${n(f.b)}</span><span class="mu" style="min-width:5.5em;text-align:right">ペアで${stP[kk(f.a,f.b)]||0}試合</span><button class="sm" onclick="S.fixed.splice(${i},1);mark();save();render()">削除</button></div>`).join('')+`</div>
     <div class="bar"><button class="pri" style="width:100%;font-size:1.2em;padding:.6em" onclick="openAdd()">＋ 参加者を追加</button></div>`;
   };
-  const v1=()=>`<div class="card"><textarea id="pn" rows="4" placeholder="名前を入力。複数の場合は、1行に1人。&#10;漢字を含む日本語の名前は、「山田太郎：やまだたろう」のように、読みも入力してください。"></textarea><button class="pri" onclick="addP()">追加</button></div>
+  const v1=()=>`<div class="card"><textarea id="pn" rows="4" placeholder="名前を入力。複数の場合は、1行に1人。" oninput="syncRosterSex()"></textarea><label id="psxLabel">性別 ${sexSelect("psx")}</label><span class="mu" id="psxNote">複数の名前を入力した場合、ここで選んだ性別が全員に適用されます。</span><span class="mu">個別に設定する場合は、各行に「名前＋タブ＋男性／女性／未設定」を入力してください。性別付きの行がある場合、上の性別選択は無効になります。</span><button class="pri" onclick="addP()">追加</button></div>
     <div class="card"><button onclick="openBK()">名簿のバックアップ（書き出し）</button></div>
     <div class="card"><b>名簿 ${S.players.filter(p=>!p.g).length}人（全体 ${S.players.length} / 256）</b>
-    <input id="rq" placeholder="名簿を検索" value="${esc(rq)}" oninput="rq=this.value;renderRL()"><span class="mu" id="rcnt"></span><div id="rlist" class="g2"></div></div>`;
+    <input id="rq" placeholder="名簿を検索" value="${esc(rq)}" oninput="rq=this.value;renderRL()"><span class="mu" id="rcnt"></span><span class="mu" id="rosterSelectedCount"></span><div class="row"><button class="sm roster-danger" id="rosterDeleteSelected" onclick="deleteSelectedRoster()">選択した人を一括削除</button><button class="sm" id="rosterClearSelection" onclick="clearRosterSelection()">選択解除</button><button class="sm roster-danger" id="rosterDeleteAll" onclick="deleteAllRoster()">全削除</button></div><span class="mu">エントリー中で対戦表に名前がある人（休憩者を含む）は削除できません。帰宅済みの人は通常どおり削除できます。全削除は検索に関係なく名簿全員が対象で、対戦表がある間は実行できません。</span><div id="rlist" class="g2"></div></div>`;
   const seg=(k,ls)=>`<div class="seg">${ls.map((l,i)=>`<button class="${S[k]==i?'on':''}" onclick="S.${k}=${i};applyView();save();render()">${l}</button>`).join('')}</div>`;
   const v2=()=>{
     return `<div class="card"><button class="pri" style="font-size:1.2em;padding:.6em" onclick="newSession()">新しい練習会を始める</button><span class="mu">今ある対戦表とエントリーを削除して、エントリー画面に進みます</span></div>
     <div class="card"><b>形式とコート数</b><div class="seg"><button class="${S.mode=='d'?'on':''}" onclick="S.mode='d';mark();save();render()">ダブルス</button><button class="${S.mode=='s'?'on':''}" onclick="S.mode='s';mark();save();render()">シングルス</button></div>
-    <label>コート数 <input type="number" min="1" max="64" style="width:4em" value="${S.courts}" onchange="S.courts=Math.max(1,+this.value||1);mark();save();render()"></label>
+    <label>コート数 <input type="number" min="1" max="64" style="width:4em" value="${S.courts}" onchange="S.courts=Math.max(1,Math.min(64,Math.floor(+this.value)||1));mark();save();render()"></label>
     <span class="mu">1回に出場できるのは${S.courts*(S.mode=='d'?4:2)}人まで。超えた人は休憩になります</span></div>
     <div class="card"><b>表示</b><span class="mu">文字の大きさ</span>${seg('fs',['標準','大','特大'])}<span class="mu">文字の太さ</span>${seg('fw',['標準','太い','とても太い'])}</div>`;
   };
   $('#app').innerHTML=`<div class="tabs">`+['対戦表','エントリー','名簿','設定'].map((t,i)=>`<button class="${tab==i?'on':''}" onclick="tab=${i};render()">${t}</button>`).join('')+`</div>`+[v0,ve,v1,v2][tab]()+`<div class="mu" style="text-align:center;padding:14px 0">© 2026 Yuji-dayo　<a href="#" onclick="showTerms();return false" style="color:inherit">利用条件</a></div>`;
   if(tab==1)renderPL();
-  if(tab==2)renderRL();
+  if(tab==2){renderRL();syncRosterSex()}
 }
-applyView();render();
+
+const initialPreferenceWarning=enforcePreference();applyView();render();if(initialPreferenceWarning)msg(initialPreferenceWarning);
 </script></body></html>
