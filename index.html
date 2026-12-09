@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- © 2026 Yuji-dayo. All rights reserved. | index18 -->
+<!-- © 2026 Yuji-dayo. All rights reserved. | index22 -->
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ピックルボール対戦表</title>
@@ -20,6 +20,9 @@ button:disabled,select:disabled{opacity:.4;cursor:not-allowed}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .roster-danger{color:#ff9999}}
 :root[data-theme="dark"] .roster-danger{color:#ff9999}
 .roster-sex-off{opacity:.5}
+.draw-preference{display:flex;flex-direction:column;gap:.35em;min-width:0;margin:0;padding:0;border:0}
+.draw-preference:disabled{opacity:.45}
+.draw-preference legend{padding:0;margin-bottom:.35em}
 .roster-check{display:flex;align-items:center;gap:.35em;min-width:0;overflow-wrap:anywhere}
 .roster-check input{flex:none}summary{cursor:pointer;padding:.3em 0}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:.8em;padding:.7em;margin-bottom:10px;display:flex;flex-direction:column;gap:.5em}
@@ -60,13 +63,41 @@ hr{border:0;border-top:1px solid var(--bd);width:100%}
 <body><div id="app"></div><div id="modal"></div><div id="cfm"></div>
 <script>
 const $=s=>document.querySelector(s);
-let S={players:[],fixed:[],rounds:[],courts:6,mode:'d',nid:1,cur:0,bn:20,auto:false,fs:2,fw:1,hist:[],preference:"base"},tab=3,sel=null,dopen=false,q='',rq='',rosterOpen=false,cfn=null;
+let S={players:[],fixed:[],rounds:[],courts:6,mode:'d',nid:1,cur:0,bn:20,auto:false,fs:2,fw:1,hist:[],preference:"base",considerGender:true},tab=3,sel=null,dopen=false,q='',rq='',rosterOpen=false,cfn=null;
 const rosterSelected=new Set();
 try{const t=localStorage.getItem('pbdraw');if(t)S=Object.assign(S,JSON.parse(t))}catch(e){}
 delete S.genderBalance;
+S.considerGender=S.considerGender!==false;
+if(!S.considerGender)S.preference="base";
 if(!["base","same","mix"].includes(S.preference))S.preference="base";
 S.players.forEach(p=>{if(p.e===undefined)p.e=true;delete p.y;if(!["m","f"].includes(p.sex))p.sex="u"});
 const save=()=>{try{localStorage.setItem('pbdraw',JSON.stringify(S))}catch(e){}};
+// Dates are local calendar dates, while timestamps preserve the actual instant.
+function localDay(d=new Date()){
+  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+}
+function dayOrdinal(s){
+  if(typeof s!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(s))return NaN;
+  const d=new Date(s+'T00:00:00Z');
+  return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===s?d.getTime()/86400000:NaN;
+}
+function dateDecay(day,reference=S.sessionDay||localDay()){
+  const delta=dayOrdinal(reference)-dayOrdinal(day);
+  if(!Number.isFinite(delta))return 0;
+  const d=Math.max(0,delta);if(d>=30)return 0;
+  const t=Math.max(0,Math.min(1,(d-28)/2));
+  return (1-t*t*(3-2*t))/(1+(d/14)**3);
+}
+function clearSessionDate(){delete S.sessionDay;delete S.sessionStartedAt;delete S.sessionDateEstimated;}
+function stampSession(now=new Date(),estimated=false){
+  S.sessionDay=localDay(now);
+  if(estimated){delete S.sessionStartedAt;S.sessionDateEstimated=true;}
+  else{S.sessionStartedAt=now.toISOString();delete S.sessionDateEstimated;}
+}
+// A schedule created before this version has no recoverable creation date.
+// Keep a provisional local date, clearly marked as estimated; never fabricate a timestamp.
+if(S.rounds.length&&!Number.isFinite(dayOrdinal(S.sessionDay))){stampSession(new Date(),true);save();}
+if(!S.rounds.length)clearSessionDate();
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const rnd=n=>Math.floor(Math.random()*n);
 const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=rnd(i+1);[a[i],a[j]]=[a[j],a[i]]}return a};
@@ -263,29 +294,39 @@ function genderPenalty(pres){
 // All entered participants, including temporarily absent players, must have a sex set.
 const unknownEntries=()=>S.players.filter(p=>p.e&&p.sex!=='m'&&p.sex!=='f');
 function preferenceAvailable(pres=S.players.filter(p=>p.e&&p.on)){
-  return S.mode==='d'&&pres.length>=4&&unknownEntries().length===0&&pres.every(p=>p.sex==='m'||p.sex==='f');
+  return S.considerGender!==false&&S.mode==='d'&&pres.length>=4&&unknownEntries().length===0&&pres.every(p=>p.sex==='m'||p.sex==='f');
 }
 function preferenceWarning(people,cleared){
   return (cleared?'性別未設定の参加者がいるため、試合形式の希望を解除しました。標準の組み合わせに戻ります。':'性別未設定の参加者がいるため、試合形式の希望を選択できません。')+'\n\n'+people.map(p=>p.n+'さん').join('\n')+'\n\n名簿で全員の性別を設定してから、改めて選択してください。';
 }
 function enforcePreference(){
   if(S.preference==='base')return '';
+  if(S.considerGender===false){S.preference='base';mark();save();return '';}
   const unknown=unknownEntries();
   if(!unknown.length&&S.players.some(p=>p.e))return '';
   S.preference='base';mark();save();
   return unknown.length?preferenceWarning(unknown,true):'';
 }
+function renderDrawOptions(){
+  const input=$('#bn'),draft=input?.value;render();
+  if(draft!=null&&$('#bn'))$('#bn').value=draft;
+}
+function setConsiderGender(value){
+  if(typeof value!=='boolean'||S.considerGender===value)return;
+  S.considerGender=value;if(!value)S.preference='base';
+  mark();save();renderDrawOptions();
+}
 function setPreference(value,checked){
-  if(!['same','mix'].includes(value))return;
-  if(!checked){S.preference='base';mark();save();render();return;}
+  if(!['same','mix'].includes(value)||S.considerGender===false)return;
+  if(!checked){S.preference='base';mark();save();renderDrawOptions();return;}
   const unknown=unknownEntries();
-  if(S.mode!=='d'||!S.players.some(p=>p.e)){render();return;}
-  if(unknown.length){S.preference='base';mark();save();render();msg(preferenceWarning(unknown,false));return;}
-  S.preference=value;mark();save();render();
+  if(S.mode!=='d'||!S.players.some(p=>p.e)){renderDrawOptions();return;}
+  if(unknown.length){S.preference='base';mark();save();renderDrawOptions();msg(preferenceWarning(unknown,false));return;}
+  S.preference=value;mark();save();renderDrawOptions();
 }
 function genRound(){
   if(S.mode!='d')return genRoundLegacy();
-  const hw=histMaps(),{P,O,G,L,X}=stats(),pres=S.players.filter(p=>p.e&&p.on),ids=new Set(pres.map(p=>p.id));
+  const hw=histMapsAdvanced(),{P,O,G,L,X}=stats(),pres=S.players.filter(p=>p.e&&p.on).map(p=>S.considerGender===false?{...p,sex:'u'}:p),ids=new Set(pres.map(p=>p.id));
   const penalty=genderPenalty(pres);
   const sex=Object.fromEntries(pres.map(p=>[p.id,p.sex])),used=new Set(),units=[];
   
@@ -296,7 +337,9 @@ function genRound(){
   const allowed=id=>debt(id)<=threshold,required=id=>debt(id)<threshold;
   const restStreak=id=>{let n=0;for(let i=S.rounds.length-1;i>=0;i--){if(S.rounds[i].rest.includes(id))n++;else break}return n};
   const playStreak=id=>{let n=0;for(let i=S.rounds.length-1;i>=0;i--){if(S.rounds[i].m.some(m=>m.a.includes(id)||m.b.includes(id)))n++;else break}return n};
-  const rank=id=>restStreak(id)*10-playStreak(id)+Math.random()*.01;
+  const rp=cap/Math.max(1,pres.length-cap),rr=(pres.length-cap)/cap;
+  const marginal=(s,t)=>Math.max(0,s+1-t)**2-Math.max(0,s-t)**2;
+  const rank=id=>restStreak(id)*10-playStreak(id)+variant.streak*(marginal(restStreak(id),Math.max(1,rr))-marginal(playStreak(id),Math.max(3,rp)))+Math.random()*.01;
   const rankMap=Object.fromEntries(pres.map(p=>[p.id,rank(p.id)]));
   const cand=S.fixed.filter(f=>ids.has(f.a)&&ids.has(f.b)&&allowed(f.a)&&allowed(f.b)).map(f=>({f,c:P[kk(f.a,f.b)]||0,g:debt(f.a)+debt(f.b),r:Math.random()}));
   cand.sort((a,b)=>a.c-b.c||a.g-b.g||a.r-b.r);
@@ -315,13 +358,16 @@ function genRound(){
   const playCost=id=>-2*Math.floor(rankMap[id]);
   const recP=new Set(),recO=new Set();for(const r of S.rounds.slice(-2))for(const m of r.m){for(const a of [m.a,m.b])recP.add(kk(...a));for(const x of m.a)for(const y of m.b)recO.add(kk(x,y))}
   // Partner diversity: coefficient 150 up to 18 players, fading to 100 at 24.
-  const strideDummy=100+50*Math.max(0,Math.min(1,(24-pres.length)/6));const pairCost={},oppCost={};for(const a of pres)for(const b of pres)if(a.id<b.id){const k=kk(a.id,b.id),p=(P[k]||0)+(hw.P[k]||0),o=(O[k]||0)+(hw.O[k]||0);pairCost[k]=p*p*(strideDummy)+p*5+(recP.has(k)?50:0);oppCost[k]=o*o*25+o+200*Math.max(0,(O[k]||0)-1)**2+(recO.has(k)?250:0)}
+  const strideDummy=100+50*Math.max(0,Math.min(1,(24-pres.length)/6));const pairCost={},oppCost={};for(const a of pres)for(const b of pres)if(a.id<b.id){const k=kk(a.id,b.id),p=(P[k]||0)+(hw.P[k]||0),o=(O[k]||0)+(hw.O[k]||0);const cp=P[k]||0,co=O[k]||0,hp=hw.P[k]||0,ho=hw.O[k]||0;
+    const term=(c,h,k,linear)=>k===1&&!linear?(c+h)**2:c*c+k*(linear?2*h:2*c*h+h*h);
+    pairCost[k]=strideDummy*term(cp,hp,variant.kp,variant.linear)+5*(cp+variant.kp*hp)+(recP.has(k)?50:0);
+    oppCost[k]=25*term(co,ho,variant.ko,variant.linear)+co+variant.ko*ho+(variant.recent||0)*(hw.R[k]||0)+(variant.extra||0)*(variant.curve?1-(1-Math.max(0,Math.min(1,(pres.length-18)/18)))**2:Math.max(0,Math.min(1,(pres.length-18)/18)))*co+200*Math.max(0,co-1)**2+(recO.has(k)?250:0)}
   // Dense lookup tables avoid string construction in the 5,000 search iterations.
   const stride=pres.length,ix=Object.create(null),pc=new Float64Array(stride*stride),oc=new Float64Array(stride*stride),fc=new Float64Array(stride),sx=new Int8Array(stride);
   pres.forEach((p,i)=>{ix[p.id]=i;fc[i]=playCost(p.id);sx[i]=p.sex==='m'?1:p.sex==='f'?2:0;});
   for(let i=0;i<stride;i++)for(let j=0;j<stride;j++){const k=kk(pres[i].id,pres[j].id);pc[i*stride+j]=pairCost[k]||0;oc[i*stride+j]=oppCost[k]||0;}
   // Unknown gender is not penalized. Equal male/female counts across both teams is ideal.
-  const seen=new Uint16Array(stride*stride),burden=new Float64Array(stride);for(let i=0;i<stride;i++){let excess=0,encounters=0;for(let j=0;j<stride;j++){const n=O[kk(pres[i].id,pres[j].id)]||0;seen[i*stride+j]=n;excess+=Math.max(0,n-1);encounters+=n;}burden[i]=Math.max(0,excess-Math.max(0,encounters-(stride-1)));}const bonus=(i,x,y)=>{const k=(x>0?1:0)+(y>0?1:0);return (k===2?(25+25*Math.max(0,Math.min(1,(stride-12)/6))):0)+(5+5*Math.max(0,Math.min(1,(stride-12)/6)))*(2*burden[i]*k+k*k)};const countSex=Object.fromEntries([...Object.values(S.removedPlayers||{}),...S.players].map(p=>[p.id,p.sex])),numM=pres.filter(p=>p.sex==='m').length,numF=pres.filter(p=>p.sex==='f').length,pM=numM/(numM+numF||1),pF=1-pM,ratio=Math.min(numM,numF)/Math.max(1,numM,numF),targets=[2*pM*pF,pM*pM,pF*pF],counts=[0,0,0];
+  const seen=new Uint16Array(stride*stride),burden=new Float64Array(stride);for(let i=0;i<stride;i++){let excess=0,encounters=0;for(let j=0;j<stride;j++){const n=O[kk(pres[i].id,pres[j].id)]||0;seen[i*stride+j]=n;excess+=Math.max(0,n-1);encounters+=n;}burden[i]=Math.max(0,excess-Math.max(0,encounters-(stride-1)));}const bonus=(i,x,y)=>{const k=(x>0?1:0)+(y>0?1:0);return (k===2?(25+25*Math.max(0,Math.min(1,(stride-12)/6))):0)+(5+5*Math.max(0,Math.min(1,(stride-12)/6)))*(2*burden[i]*k+k*k)};const countSex=Object.fromEntries([...Object.values(S.removedPlayers||{}),...S.players].map(p=>[p.id,S.considerGender===false?'u':p.sex])),numM=pres.filter(p=>p.sex==='m').length,numF=pres.filter(p=>p.sex==='f').length,pM=numM/(numM+numF||1),pF=1-pM,ratio=Math.min(numM,numF)/Math.max(1,numM,numF),targets=[2*pM*pF,pM*pM,pF*pF],counts=[0,0,0];
   const pref=preferenceAvailable(pres)?S.preference:'base';
   if(pref==='same'||pref==='mix'){
     const x=targets[0],z=pref==='same'?0.4*x:x+0.8*(2*Math.min(pM,pF)-x);
@@ -377,13 +423,40 @@ function genRound(){
   const m=[];for(let i=0;i<bestT.length;i+=2)m.push({a:bestT[i].p,b:bestT[i+1].p});const play=new Set(m.flatMap(t=>[...t.a,...t.b]));S.rounds.push({m,...(repairs?{repairs}:{}),rest:shuffle(pres.filter(p=>!play.has(p.id)).map(p=>p.id)),...(relaxed.length?{relaxed}: {})});return true;
 }
 
+// Doubles: B (streak fairness) + E (decaying history) + continuous current-session opponent weight.
+const variant={p:[.8,.6,.4,.3,.2],o:[.6,.45,.3,.2,.1],kp:.5,ko:.5,norm:.5,recent:10,streak:35,extra:80,fp:.5,fo:.2,curve:true};
+// Mean spacing of each player's last five recorded sessions (excluding the current session).
+function frequencyFactors(h,rec){
+  const out={};for(const [id,m] of Object.entries(rec)){
+    const ds=[...m.keys()].map(i=>dayOrdinal(h[i].d)).filter(Number.isFinite).sort((a,b)=>a-b);
+    out[id]=ds.length>=2?Math.max(0,(ds.at(-1)-ds[0])/(ds.length-1)):Infinity;
+  }return out;
+}
+function histMapsAdvanced(){
+  const h=S.hist||[],cnt={},rec={},P={},O={},R={};
+  for(let i=h.length-1;i>=0;i--)for(const id of h[i].part){cnt[id]=(cnt[id]||0)+1;if(cnt[id]<=5)(rec[id]=rec[id]||new Map()).set(i,cnt[id]-1)}
+  const freq=frequencyFactors(h,rec);h.forEach((s,i)=>{const dw=dateDecay(s.d);if(!dw)return;const exp={};
+    for(const [k,n] of Object.entries(s.O)){const [a,b]=k.split('_');exp[a]=(exp[a]||0)+n;exp[b]=(exp[b]||0)+n;}
+    for(const [M,T,w] of [[s.P,P,variant.p],[s.O,O,variant.o]])for(const k in M){
+      const [a,b]=k.split('_');if(rec[a]?.has(i)&&rec[b]?.has(i)){
+        const scale=Math.min(1,8/Math.max(8,((exp[a]||0)+(exp[b]||0))/2))**variant.norm;
+        const f0=T===P?variant.fp:variant.fo;
+        const g=id=>f0==null||!Number.isFinite(freq[id])?1:Math.min(1,Math.max(f0,f0*(1/f0)**((freq[id]-1)/13)));
+        const f=Math.sqrt(g(a)*g(b));
+        T[k]=(T[k]||0)+w[Math.max(rec[a].get(i),rec[b].get(i))]*M[k]*scale*dw*f;
+        if(T===O&&rec[a].get(i)===0&&rec[b].get(i)===0)R[k]=(R[k]||0)+M[k]*scale*dw*f;
+      }
+    }
+  });return{P,O,R};
+}
 function histMaps(){
   const h=S.hist||[],cnt={},rec={},P={},O={};
   for(let i=h.length-1;i>=0;i--)for(const id of h[i].part){cnt[id]=(cnt[id]||0)+1;if(cnt[id]<=5)(rec[id]=rec[id]||new Set()).add(i)}
   h.forEach((s,i)=>{
+    const dw=dateDecay(s.d);if(!dw)return;
     for(const [M,T] of [[s.P,P],[s.O,O]])for(const k in M){
       const [a,b]=k.split('_');
-      if(rec[a]&&rec[b]&&rec[a].has(i)&&rec[b].has(i))T[k]=(T[k]||0)+0.5*M[k];
+      if(rec[a]&&rec[b]&&rec[a].has(i)&&rec[b].has(i))T[k]=(T[k]||0)+0.5*M[k]*dw;
     }
   });
   return{P,O};
@@ -409,18 +482,58 @@ function recordSession(){
   for(const k in st.O){const [a,b]=k.split('_').map(Number);if(ok(a)&&ok(b))O[k]=st.O[k]}
   for(const f of S.fixed){const k=kk(f.a,f.b);if(P[k])P[k]=1}
   S.hist=S.hist||[];
-  S.hist.push({d:new Date().toISOString().slice(0,10),part,P,O});
+  if(!Number.isFinite(dayOrdinal(S.sessionDay)))stampSession(new Date(),true);
+  S.hist.push({d:S.sessionDay,...(S.sessionStartedAt?{startedAt:S.sessionStartedAt}:{}),...(S.sessionDateEstimated?{dateEstimated:true}:{}),part,P,O});
   pruneHist();
 }
 function openBK(){
-  const names=sortedRoster().map(p=>p.n+'\t'+sexLabel(p.sex)).join('\n');
-  $('#modal').innerHTML=`<div class="ov" onclick="if(event.target==this)closeAdd()"><div class="pop"><div class="row"><b style="font-size:1.2em">名簿のバックアップ</b><button class="pri" onclick="closeAdd()">閉じる</button></div>
-  <span class="mu">下の名簿を、すべてコピーして、メモ帳アプリやテキストファイルに保存してください</span><textarea id="bkout" rows="10" readonly onclick="this.select()">${esc(names)}</textarea><button class="pri" onclick="copyBK()">コピー</button></div></div>`;
+  const roster=sortedRoster();
+  if(!roster.length)return msg('名簿に登録されている人がいません。');
+  const names=roster.map(p=>p.n+'\t'+sexLabel(p.sex)).join('\n');
+  $('#modal').innerHTML=`<div class="ov" onclick="if(event.target==this)closeAdd()"><div class="pop"><div class="row"><b style="font-size:1.2em">名簿のバックアップ（${roster.length}人）</b><button class="pri" onclick="closeAdd()">閉じる</button></div>
+  <span class="mu">名簿全員の名前と性別を書き出します。TXTファイルで保存するか、コピーしてメモ帳などに保存してください。復元するには、保存したテキストの全文を名簿の名前入力欄に貼り付けて「追加」を押してください。</span><textarea id="bkout" rows="10" readonly aria-label="名簿のバックアップ内容" onclick="this.select()">${esc(names)}</textarea><button class="pri" onclick="downloadBK()">TXTファイルで保存</button><button onclick="copyBK()">コピー</button><span id="bkstatus" class="mu" role="status" aria-live="polite"></span></div></div>`;
 }
-function copyBK(){const t=$('#bkout');t.select();try{navigator.clipboard.writeText(t.value)}catch(e){document.execCommand('copy')}}
+function bkStatus(t,message){
+  const status=$('#bkstatus');
+  if($('#bkout')===t&&status)status.textContent=message;
+}
+function selectBK(t){t.focus();t.select();t.setSelectionRange(0,t.value.length);}
+async function copyBK(){
+  const t=$('#bkout');if(!t)return;
+  selectBK(t);
+  // Clipboard API may reject asynchronously, even when present.
+  try{
+    if(navigator.clipboard&&typeof navigator.clipboard.writeText==='function'){
+      await navigator.clipboard.writeText(t.value);
+      bkStatus(t,'名簿をコピーしました。');return;
+    }
+  }catch(e){}
+  if($('#bkout')!==t)return;
+  try{
+    selectBK(t);
+    if(typeof document.execCommand==='function'&&document.execCommand('copy')){
+      bkStatus(t,'名簿をコピーしました。');return;
+    }
+  }catch(e){}
+  bkStatus(t,'自動コピーできませんでした。選択されたテキストを長押ししてコピーするか、「TXTファイルで保存」をお試しください。');
+}
+function downloadBK(){
+  const t=$('#bkout');if(!t)return;
+  let url,a;
+  try{
+    const d=new Date(),date=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('');
+    url=URL.createObjectURL(new Blob([t.value+'\n'],{type:'text/plain;charset=utf-8'}));
+    a=document.createElement('a');a.href=url;a.download='roster_'+date+'.txt';a.style.display='none';document.body.appendChild(a);a.click();
+    bkStatus(t,'保存を開始しました。保存されない場合は「コピー」をお試しください。');
+  }catch(e){bkStatus(t,'ファイルを保存できませんでした。「コピー」またはテキストの長押しで保存してください。');}
+  finally{if(a)a.remove();if(url)setTimeout(()=>URL.revokeObjectURL(url),60000);}
+}
 function gen(n){
   n=Math.max(1,Math.min(100,+n||1));S.bn=n;
+  const first=!S.rounds.length;
+  if(first)stampSession();
   for(let i=0;i<n;i++)if(!genRound())break;
+  if(first&&!S.rounds.length)clearSessionDate();
   S.cur=Math.max(0,Math.min(S.cur,S.rounds.length-1));sel=null;save();render();
 }
 function after(k=S.cur+1){
@@ -633,12 +746,12 @@ function addF(){
   if(S.fixed.some(f=>(f.a==a&&f.b==b)||(f.a==b&&f.b==a)))return msg('そのペアは、すでに登録されています');
   S.fixed.push({a,b});mark();save();render();
 }
-function resetR(){ask('対戦表を削除します。よろしいですか？',()=>{S.rounds=[];S.removedPlayers={};S.cur=0;S.pend=null;S.sw=null;sel=null;save();render()},'削除する')}
+function resetR(){ask('対戦表を削除します。よろしいですか？',()=>{S.rounds=[];clearSessionDate();S.removedPlayers={};S.cur=0;S.pend=null;S.sw=null;sel=null;save();render()},'削除する')}
 function newSession(){
   recordSession();
   S.players=S.players.filter(p=>!p.g);
   S.players.forEach(p=>{p.e=false;p.on=true});
-  S.fixed=[];S.rounds=[];S.removedPlayers={};rosterSelected.clear();S.cur=0;S.pend=null;S.sw=null;S.preference="base";sel=null;tab=1;save();render();
+  S.fixed=[];S.rounds=[];clearSessionDate();S.removedPlayers={};rosterSelected.clear();S.cur=0;S.pend=null;S.sw=null;S.preference="base";S.considerGender=true;sel=null;tab=1;save();render();
 }
 
 function render(){
@@ -650,20 +763,24 @@ function render(){
     return `<div class="cg${two?' two':''}" style="grid-template-rows:repeat(${two?Math.ceil(C/2):C},auto)">`+
       r.m.map((m,mi)=>`<div class="court"><span class="cn">${mi+1}</span>${side(S.cur,mi,'a',m.a)}<span class="vs">vs</span>${side(S.cur,mi,'b',m.b)}</div>`).join('')+`</div>`;
   };
+  const drawOptions=()=>{
+    const entryCount=S.players.filter(p=>p.e).length,activeCount=S.players.filter(p=>p.e&&p.on).length,unknown=unknownEntries(),genderOn=S.considerGender!==false,disabled=!genderOn||S.mode!=='d'||!entryCount;
+    return `<b>コートの男女比考慮</b><div class="seg" role="group" aria-label="コートの男女比考慮"><button type="button" aria-pressed="${genderOn}" class="${genderOn?'on':''}" onclick="setConsiderGender(true)">考慮あり</button><button type="button" aria-pressed="${!genderOn}" class="${!genderOn?'on':''}" onclick="setConsiderGender(false)">考慮なし</button></div><span class="mu">考慮あり：男3女1、男1女3の試合を可能な限り回避します<br>考慮なし：男女比を気にせずに試合を組みます</span><hr>
+    <fieldset class="draw-preference" ${disabled?'disabled':''}><legend><b>試合形式の希望（任意）</b></legend><label><input id="prefSame" type="checkbox" ${S.preference==='same'?'checked':''} onchange="setPreference('same',this.checked)"> 男ダブ・女ダブ多め</label><label><input id="prefMix" type="checkbox" ${S.preference==='mix'?'checked':''} onchange="setPreference('mix',this.checked)"> ミックスダブルス多め</label><span class="mu">どちらか一方のみ選択できます。両方OFFで標準。希望する形式を増やすための設定で、他の形式を禁止するものではありません。人数や男女比によって効果は異なります。</span></fieldset>${!genderOn?'<span class="mu">男女比を考慮しないため、試合形式の希望は選択できません。</span>':S.mode!=='d'?'<span class="mu">シングルスでは利用できません。</span>':!entryCount?'<span class="mu">参加者をエントリーしてから選択できます。</span>':unknown.length?'<span class="mu">性別未設定の参加者がいます。全員の性別設定が必要です。</span>':activeCount<4?'<span class="mu">参加中の人数が4人以上になった時点で反映されます。</span>':''}`;
+  };
   const v0=()=>{
     const T=S.rounds.length,r=S.rounds[S.cur],c=S.players.filter(p=>p.e&&p.on).length,more=S.cur<T-1,E=sortP(S.players.filter(p=>p.e));
     return (T
       ?`<div class="card pg"><button onclick="goR(${S.cur-1})"${S.cur?'':' disabled'}>◀ 前</button><span><b style="font-size:1.3em">第${S.cur+1}戦</b> <span class="mu">/ 全${T}戦・参加中${c}人</span></span><button onclick="goR(${S.cur+1})"${more?'':' disabled'}>次 ▶</button></div>`+(more&&(S.pend!=null||swDirty())?`<div class="mu" style="margin:-4px 0 8px;text-align:center">変更があります。「次 ▶」を押すと、次の戦から反映されます</div>`:'')+grid(r)+(r.relaxed?.length?`<div class="card mu">プレー回数の公平性またはコート確保のため、今回は一部の固定ペア（${r.relaxed.map(p=>p.map(n).join(' &amp; ')).join('、')}）を一時的に解除しました。登録内容は変更していません。</div>`:'')+(r.rest.length?`<div class="card rest"><span class="mu">休憩</span>${r.rest.map((x,i)=>chip(S.cur,-1,'a',i,x)).join('')}</div>`:'')
       :`<div class="card"><b>対戦表がありません</b><span class="mu">下の「作成する対戦数」を決めて「一括作成」を押してください（参加中${c}人）</span></div>`)+
-    `<div class="card"><div class="row"><label>作成する対戦数 <input type="number" id="bn" min="1" max="100" style="width:4em" value="${S.bn}"></label><button class="pri" onclick="gen($('#bn').value)">${T?'さらに追加':'一括作成'}</button></div><span class="mu">入れ替えたい人の名前をそれぞれタップしてください（コート間・休憩との入れ替えも可）</span></div>`+
+    `<div class="card"><b>対戦表を作る</b>${drawOptions()}<hr><div class="row"><label>作成する対戦数 <input type="number" id="bn" min="1" max="100" style="width:4em" value="${S.bn}"></label><button class="pri" onclick="gen($('#bn').value)">${T?'さらに追加':'一括作成'}</button></div><span class="mu">入れ替えたい人の名前をそれぞれタップしてください（コート間・休憩との入れ替えも可）</span></div>`+
     (T?`<div class="card">${more?`<button onclick="redo()">第${S.cur+2}戦以降を作り直す</button>`:''}<details ${dopen?'open':''} ontoggle="dopen=this.open"><summary>離脱・復帰の切り替え${more?`（「次 ▶」を押すと、次の戦から反映されます）`:''}</summary>${E.map(p=>`<div class="pl${p.on?'':' off'}"><label><input type="checkbox" ${p.on?'checked':''} onchange="tog(${p.id})"> ${esc(p.n)}</label></div>`).join('')}</details></div>`:'')+(T?`<div class="card"><button onclick="resetR()">対戦表を削除</button></div>`:'');
   };
   const ve=()=>{
     const opts=sortP(S.players.filter(p=>p.e)).map(p=>`<option value="${p.id}">${esc(p.n)}</option>`).join('');
     const stP=stats(S.cur+1).P;
-    const entryCount=S.players.filter(p=>p.e).length,activeCount=S.players.filter(p=>p.e&&p.on).length,unknown=unknownEntries(),disabled=S.mode!=='d'||!entryCount;
     return `<div class="card" id="plist"></div>
-    <div class="card"><b>試合形式の希望（任意）</b><label><input id="prefSame" type="checkbox" ${S.preference==='same'?'checked':''} ${disabled?'disabled':''} onchange="setPreference('same',this.checked)"> 男ダブ・女ダブ多め</label><label><input id="prefMix" type="checkbox" ${S.preference==='mix'?'checked':''} ${disabled?'disabled':''} onchange="setPreference('mix',this.checked)"> ミックスダブルス多め</label><span class="mu">どちらか一方のみ選択できます。両方OFFで標準。希望する形式を増やすための設定で、他の形式を禁止するものではありません。人数や男女比によって効果は異なります。</span>${S.mode!=='d'?'<span class="mu">シングルスでは利用できません。</span>':!entryCount?'<span class="mu">参加者をエントリーしてから選択できます。</span>':unknown.length?'<span class="mu">性別未設定の参加者がいます。全員の性別設定が必要です。</span>':activeCount<4?'<span class="mu">参加中の人数が4人以上になった時点で反映されます。</span>':''}</div>
+
     <div class="card"><b>固定ペア（ダブルス）</b><div class="row"><select id="fa"><option value="">選択</option>${opts}</select><select id="fb"><option value="">選択</option>${opts}</select></div>
     <span class="mu">同じ人が複数の人と組む場合は、「AさんとBさん」「AさんとCさん」のように、ペアを追加してください。ペアごとの試合数が、均等になるように使います。コートの確保やプレー回数の公平性のため、必要な場合に限り一時的に別のペアでプレーすることがあります</span><button class="pri" onclick="addF()">固定ペアを追加</button>`+
     S.fixed.map((f,i)=>`<div class="pl"><span style="flex:1;min-width:0">${n(f.a)} &amp; ${n(f.b)}</span><span class="mu" style="min-width:5.5em;text-align:right">ペアで${stP[kk(f.a,f.b)]||0}試合</span><button class="sm" onclick="S.fixed.splice(${i},1);mark();save();render()">削除</button></div>`).join('')+`</div>
