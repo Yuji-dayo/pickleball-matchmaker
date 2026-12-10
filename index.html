@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- © 2026 Yuji-dayo. All rights reserved. | index22 -->
+<!-- © 2026 Yuji-dayo. All rights reserved. | index23 release candidate 5 -->
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ピックルボール対戦表</title>
@@ -43,6 +43,17 @@ button:disabled,select:disabled{opacity:.4;cursor:not-allowed}
 .chip.sex-f{background:var(--chip-f)}
 .chip.sel{background:var(--sel);border-color:var(--sel)}
 .entry-sex-count{display:flex;align-items:center;gap:.65em;white-space:nowrap;font-size:clamp(11px,3.3vw,15px);font-weight:500;color:var(--mu)}
+/* Fixed controls and a physically clipped, independent scroll area. */
+.pop.add-pop{max-height:88vh;max-height:88dvh;overflow:hidden;min-height:0;overscroll-behavior:contain}
+.add-pop>.row,.add-pop>#qs,.add-pop>.add-roster-summary{flex:none}
+.add-roster-summary{background:var(--card);padding:.15em 0 .55em;border-bottom:1px solid var(--bd)}
+.add-roster-scroll{flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:.6em}
+.add-roster-scroll>*{flex:none}
+.add-roster-summary .entry-sex-count{flex-wrap:wrap;white-space:normal}
+.add-roster-person{display:flex;align-items:center;gap:.4em;min-width:0}
+.add-roster-person input{flex:none}
+.add-roster-person .add-roster-name{flex:1;min-width:0;overflow-wrap:anywhere}
+.add-roster-person .mu{flex:none;white-space:nowrap}
 .side .chip{height:3em}
 .nm{display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;max-width:100%}
 .rest{display:flex;flex-direction:row;flex-wrap:wrap;gap:.4em;align-items:center}
@@ -67,6 +78,7 @@ let S={players:[],fixed:[],rounds:[],courts:6,mode:'d',nid:1,cur:0,bn:20,auto:fa
 const rosterSelected=new Set();
 try{const t=localStorage.getItem('pbdraw');if(t)S=Object.assign(S,JSON.parse(t))}catch(e){}
 delete S.genderBalance;
+S.remainingRounds=Number.isSafeInteger(S.remainingRounds)&&S.remainingRounds>0?S.remainingRounds:0;
 S.considerGender=S.considerGender!==false;
 if(!S.considerGender)S.preference="base";
 if(!["base","same","mix"].includes(S.preference))S.preference="base";
@@ -200,12 +212,13 @@ function cfmNo(){cfn=null;$('#cfm').innerHTML=''}
 function cfmYes(){const f=cfn;cfmNo();if(f)f()}
 const msg=t=>ask(t,null);
 
-function stats(n=S.rounds.length){
+function stats(n=S.rounds.length,planning=false){
   const P={},O={},G={},R={},L={},X={};
   S.rounds.slice(0,n).forEach((r,ri)=>{
     let np=0;for(const m of r.m)np+=m.a.length+m.b.length;
     const rho=np/((np+r.rest.length)||1);
-    for(const m of r.m){
+    for(const actual of r.m){
+      const m=planning&&variant.shadow&&actual.planned?actual.planned:actual;
       for(const t of [m.a,m.b]){
         for(const x of t){G[x]=(G[x]||0)+1;L[x]=ri+1;X[x]=(X[x]||0)+1-rho}
         if(t.length==2){const k=kk(t[0],t[1]);P[k]=(P[k]||0)+1}
@@ -324,9 +337,11 @@ function setPreference(value,checked){
   if(unknown.length){S.preference='base';mark();save();renderDrawOptions();msg(preferenceWarning(unknown,false));return;}
   S.preference=value;mark();save();renderDrawOptions();
 }
+let opportunityPlan=null;
 function genRound(){
+  const overlapPolicy=S.considerGender!==false&&S.preference==='base'&&(()=>{const seen=new Set();for(const f of S.fixed){if(seen.has(f.a)||seen.has(f.b))return true;seen.add(f.a);seen.add(f.b);}return false;})();
   if(S.mode!='d')return genRoundLegacy();
-  const hw=histMapsAdvanced(),{P,O,G,L,X}=stats(),pres=S.players.filter(p=>p.e&&p.on).map(p=>S.considerGender===false?{...p,sex:'u'}:p),ids=new Set(pres.map(p=>p.id));
+  const hw=histMapsAdvanced(),{P,O,G,L,X}=stats(S.rounds.length,true),pres=S.players.filter(p=>p.e&&p.on).map(p=>S.considerGender===false?{...p,sex:'u'}:p),ids=new Set(pres.map(p=>p.id));
   const penalty=genderPenalty(pres);
   const sex=Object.fromEntries(pres.map(p=>[p.id,p.sex])),used=new Set(),units=[];
   
@@ -339,7 +354,10 @@ function genRound(){
   const playStreak=id=>{let n=0;for(let i=S.rounds.length-1;i>=0;i--){if(S.rounds[i].m.some(m=>m.a.includes(id)||m.b.includes(id)))n++;else break}return n};
   const rp=cap/Math.max(1,pres.length-cap),rr=(pres.length-cap)/cap;
   const marginal=(s,t)=>Math.max(0,s+1-t)**2-Math.max(0,s-t)**2;
-  const rank=id=>restStreak(id)*10-playStreak(id)+variant.streak*(marginal(restStreak(id),Math.max(1,rr))-marginal(playStreak(id),Math.max(3,rp)))+Math.random()*.01;
+  const streakGate=Math.max(0,Math.min(1,(Math.min(pres.filter(p=>p.sex==='m').length,pres.filter(p=>p.sex==='f').length)-1)/3));
+  const risk=id=>marginal(playStreak(id),Math.max(3,rp))-marginal(restStreak(id),Math.max(1,rr));
+  const riskMap=Object.fromEntries(pres.map(p=>[p.id,risk(p.id)]));
+  const rank=id=>restStreak(id)*10-playStreak(id)+(variant.streak+(variant.streakExtra||0)*streakGate)*(marginal(restStreak(id),Math.max(1,rr))-marginal(playStreak(id),Math.max(3,rp)))+Math.random()*.01;
   const rankMap=Object.fromEntries(pres.map(p=>[p.id,rank(p.id)]));
   const cand=S.fixed.filter(f=>ids.has(f.a)&&ids.has(f.b)&&allowed(f.a)&&allowed(f.b)).map(f=>({f,c:P[kk(f.a,f.b)]||0,g:debt(f.a)+debt(f.b),r:Math.random()}));
   cand.sort((a,b)=>a.c-b.c||a.g-b.g||a.r-b.r);
@@ -348,27 +366,123 @@ function genRound(){
   // DP: exact capacity and debt threshold first, then maximize fixed pairs, then tie-break rest streak.
   let dp=Array(cap+1).fill(null);dp[0]={score:0,ch:[]};
   for(const u of units){const next=Array(cap+1).fill(null);for(let mask=0;mask<(1<<u.m.length);mask++){const p=u.m.filter((_,i)=>mask>>i&1);if(u.m.some(id=>required(id)&&!p.includes(id))||p.some(id=>!allowed(id)))continue;const full=u.fx&&p.length===2;const score=(full?100000:0)+p.reduce((a,id)=>a+rankMap[id],0);for(let k=0;k+p.length<=cap;k++)if(dp[k]){const j=k+p.length,sc=dp[k].score+score;if(!next[j]||sc>next[j].score)next[j]={score:sc,ch:p.length?[...dp[k].ch,{m:p,fx:full?1:0}]:dp[k].ch}}}dp=next;}
-  if(!dp[cap])throw Error('infeasible capacity');const ch=dp[cap].ch;
-  const playIds=new Set(ch.flatMap(u=>u.m));const teams=ch.filter(u=>u.fx).map(u=>({p:[...u.m],fx:1})),free=shuffle(ch.filter(u=>!u.fx).map(u=>u.m[0]));
+  if(!dp[cap])throw Error('infeasible capacity');let ch=dp[cap].ch;
+  // Select attendance by a second DP dimension (male player count). Fixed-pair
+  // priority and minimum streak risk are lexicographic, ahead of gender quotas.
+  const quotaOn=variant.quota&&streakGate>0&&pres.every(p=>p.sex==='m'||p.sex==='f')&&S.preference==='base';
+  if(quotaOn){
+    const better=(a,b)=>!b||a.fixed>b.fixed||a.fixed===b.fixed&&(a.risk<b.risk-1e-9||Math.abs(a.risk-b.risk)<1e-9&&a.rank>b.rank);
+    const create=()=>Array.from({length:cap+1},()=>Array(cap+1).fill(null));let tab=create();tab[0][0]={fixed:0,risk:0,rank:0,ch:[]};
+    for(const u of units){const nxt=create();for(let mask=0;mask<(1<<u.m.length);mask++){const p=u.m.filter((_,i)=>mask>>i&1);if(u.m.some(id=>required(id)&&!p.includes(id))||p.some(id=>!allowed(id)))continue;const full=u.fx&&p.length===2,m=p.filter(id=>sex[id]==='m').length;
+      const risk=p.reduce((a,id)=>a+riskMap[id],0),rank=p.reduce((a,id)=>a+rankMap[id],0);
+      for(let k=0;k+p.length<=cap;k++)for(let j=0;j+m<=cap;j++)if(tab[k][j]){const old=tab[k][j],v={fixed:old.fixed+Number(full),risk:old.risk+risk,rank:old.rank+rank,ch:p.length?[...old.ch,{m:p,fx:full?1:0}]:old.ch};if(better(v,nxt[k+p.length][j+m]))nxt[k+p.length][j+m]=v;}}
+      tab=nxt;
+    }
+    const mcount=pres.filter(p=>p.sex==='m').length,ideal=cap*mcount/pres.length;
+    // Correct expected group appearances by the accumulated participation debt.
+    const groupDebt=pres.filter(p=>p.sex==='m').reduce((a,p)=>a+debt(p.id),0);
+    const target=Math.max(0,Math.min(cap,ideal-groupDebt*(variant.quotaDebt||0)));
+    let b=null,score=-Infinity;for(let m=0;m<=cap;m++){const v=tab[cap][m];if(!v)continue;const sc=v.rank-(variant.quotaParity||80)*(m%2)-(variant.quotaBalance||12)*Math.abs(m-target);
+      if(!b||v.fixed>b.fixed||v.fixed===b.fixed&&(v.risk<b.risk-1e-9||Math.abs(v.risk-b.risk)<1e-9&&sc>score)){b=v;score=sc;}}
+    if(b)ch=b.ch;
+  }
+  if(opportunityPlan){
+ const planned=opportunityPlan[S.rounds.length],registered=new Set(S.fixed.map(f=>kk(f.a,f.b)));
+ ch=planned.m.flatMap(m=>[m.a,m.b]).flatMap(t=>registered.has(kk(...t))?[{m:[...t],fx:1}]:t.map(id=>({m:[id],fx:0})));
+ if(ch.flatMap(u=>u.m).length!==cap||ch.flatMap(u=>u.m).some(id=>!allowed(id))||pres.some(p=>required(p.id)&&!ch.some(u=>u.m.includes(p.id))))throw Error('attendance debt changed');
+ }
+ const playIds=new Set(ch.flatMap(u=>u.m));const teams=ch.filter(u=>u.fx).map(u=>({p:[...u.m],fx:1})),free=shuffle(ch.filter(u=>!u.fx).map(u=>u.m[0]));
   for(let i=0;i<free.length;i+=2)teams.push({p:free.slice(i,i+2),fx:0});shuffle(teams);
   const relaxed=[]; // registered fixed pairs are reported if one member plays without the other due to capacity/fairness
   for(const u of units)if(u.fx&&u.m.filter(id=>playIds.has(id)).length===1)relaxed.push(u.m);
   const fixedIds=new Set(S.fixed.flatMap(f=>[f.a,f.b]));
-  const bench=pres.filter(p=>!playIds.has(p.id)&&allowed(p.id)&&!fixedIds.has(p.id)).map(p=>({m:[p.id],fx:0}));
+  const bench=pres.filter(p=>!opportunityPlan&&!playIds.has(p.id)&&allowed(p.id)&&!fixedIds.has(p.id)).map(p=>({m:[p.id],fx:0}));
   const playCost=id=>-2*Math.floor(rankMap[id]);
-  const recP=new Set(),recO=new Set();for(const r of S.rounds.slice(-2))for(const m of r.m){for(const a of [m.a,m.b])recP.add(kk(...a));for(const x of m.a)for(const y of m.b)recO.add(kk(x,y))}
+  const recP=new Set(),recO=new Set();for(const r of S.rounds.slice(-2))for(const actual of r.m){const m=variant.shadow&&actual.planned?actual.planned:actual;for(const a of [m.a,m.b])recP.add(kk(...a));for(const x of m.a)for(const y of m.b)recO.add(kk(x,y))}
+  // Scale only the marginal historical cost, including the most recent session term.
+  const anchors=[[1,0],[2,.1],[3,.3],[6,.8],[8,1]];
+  const effective=Math.min(cap/4,pres.length/6);
+  const curveHist=x=>{if(x<=1)return 0;for(let i=1;i<anchors.length;i++){const [b,y]=anchors[i],[a,z]=anchors[i-1];if(x<=b)return z+(y-z)*(x-a)/(b-a);}return 1;};
+  const rawHistWeight=variant.historyScale===undefined?1:variant.historyScale==='curve'?curveHist(effective):variant.historyScale==='blend'?curveHist((cap/4)*(1-(variant.peopleShare??.5))+(pres.length/6)*(variant.peopleShare??.5)):variant.historyScale==='people'?curveHist(pres.length/6):variant.historyScale==='courts'?curveHist(cap/4):variant.historyScale==='product'?Math.min(1,curveHist(cap/4)*(pres.length/(6*(cap/4)))):variant.historyScale;
+  const baseHistWeight=variant.preserveOff&&S.considerGender===false?1:rawHistWeight;
+  const targetRounds=Math.max(1,(variant.totalTarget?generationTarget:0)||Number(S.bn)||12);
+  const expectedPlays=targetRounds*cap/pres.length;
+  const exposure=variant.exposure==='rounds'?targetRounds/12:expectedPlays/8;
+  const roundFactor=(variant.roundExponent||0)===0?1:Math.pow(1/Math.max(0.01,exposure),variant.roundExponent);
+  const clampHist=x=>Math.max(0,Math.min(1,x));
+  const histWeight=variant.preserveOff&&S.considerGender===false?1:clampHist(baseHistWeight*roundFactor);
+  const pairRoundFactor=variant.pairRoundExponent===undefined?roundFactor:Math.pow(1/Math.max(0.01,exposure),variant.pairRoundExponent);
+  const smoothT=Math.max(0,Math.min(1,baseHistWeight/(variant.pairSmooth||1)));
+  const smoothGate=variant.pairSmooth?smoothT*smoothT*(3-2*smoothT):1;
+  const pairHistWeight=variant.preserveOff&&S.considerGender===false?1:variant.keepPairHistory?(.5+.5*histWeight):clampHist((variant.pairSaturation?Math.min(1,baseHistWeight/variant.pairSaturation):(variant.pairK?baseHistWeight/(baseHistWeight+variant.pairK*(1-baseHistWeight)):Math.pow(baseHistWeight,variant.pairExponent??1)))*pairRoundFactor*smoothGate);
   // Partner diversity: coefficient 150 up to 18 players, fading to 100 at 24.
   const strideDummy=100+50*Math.max(0,Math.min(1,(24-pres.length)/6));const pairCost={},oppCost={};for(const a of pres)for(const b of pres)if(a.id<b.id){const k=kk(a.id,b.id),p=(P[k]||0)+(hw.P[k]||0),o=(O[k]||0)+(hw.O[k]||0);const cp=P[k]||0,co=O[k]||0,hp=hw.P[k]||0,ho=hw.O[k]||0;
-    const term=(c,h,k,linear)=>k===1&&!linear?(c+h)**2:c*c+k*(linear?2*h:2*c*h+h*h);
-    pairCost[k]=strideDummy*term(cp,hp,variant.kp,variant.linear)+5*(cp+variant.kp*hp)+(recP.has(k)?50:0);
-    oppCost[k]=25*term(co,ho,variant.ko,variant.linear)+co+variant.ko*ho+(variant.recent||0)*(hw.R[k]||0)+(variant.extra||0)*(variant.curve?1-(1-Math.max(0,Math.min(1,(pres.length-18)/18)))**2:Math.max(0,Math.min(1,(pres.length-18)/18)))*co+200*Math.max(0,co-1)**2+(recO.has(k)?250:0)}
+    const soft=streakGate*(variant.softRepeat||0);
+    // A continuous concave compression of the existing repeat price; identical at c=0,1.
+    const q=c=>c*c/(1+soft*Math.max(0,c-1));
+    const term=(c,h,k,linear)=>k===1&&!linear?q(c+h):q(c)+k*(linear?2*h:2*c*h+h*h);
+
+    pairCost[k]=strideDummy*(pairHistWeight===1?term(cp,hp,variant.kp,variant.linear):q(cp)+pairHistWeight*(term(cp,hp,variant.kp,variant.linear)-q(cp)))+5*(cp+pairHistWeight*variant.kp*hp)+(recP.has(k)?50:0);
+    oppCost[k]=25*(histWeight===1?term(co,ho,variant.ko,variant.linear):q(co)+histWeight*(term(co,ho,variant.ko,variant.linear)-q(co)))+co+histWeight*variant.ko*ho+histWeight*(variant.recent||0)*(hw.R[k]||0)+(variant.extra||0)*(variant.curve?1-(1-Math.max(0,Math.min(1,(pres.length-18)/18)))**2:Math.max(0,Math.min(1,(pres.length-18)/18)))*co+200*q(Math.max(0,co-1))+(recO.has(k)?250:0)}
   // Dense lookup tables avoid string construction in the 5,000 search iterations.
-  const stride=pres.length,ix=Object.create(null),pc=new Float64Array(stride*stride),oc=new Float64Array(stride*stride),fc=new Float64Array(stride),sx=new Int8Array(stride);
+  const bothKnown=Math.min(pres.filter(p=>p.sex==='m').length,pres.filter(p=>p.sex==='f').length);const tuneGate=Math.max(0,Math.min(1,(bothKnown-1)/3));const mid= Math.max(0,Math.min(1,(pres.length-12)/6))*Math.max(0,Math.min(1,(36-pres.length)/12));const stride=pres.length,ix=Object.create(null),pc=new Float64Array(stride*stride),oc=new Float64Array(stride*stride),fc=new Float64Array(stride),sx=new Int8Array(stride);
   pres.forEach((p,i)=>{ix[p.id]=i;fc[i]=playCost(p.id);sx[i]=p.sex==='m'?1:p.sex==='f'?2:0;});
-  for(let i=0;i<stride;i++)for(let j=0;j<stride;j++){const k=kk(pres[i].id,pres[j].id);pc[i*stride+j]=pairCost[k]||0;oc[i*stride+j]=oppCost[k]||0;}
+  for(let i=0;i<stride;i++)for(let j=0;j<stride;j++){const k=kk(pres[i].id,pres[j].id);pc[i*stride+j]=(pairCost[k]||0)*(1+(variant.boostP||0)*tuneGate*(variant.midP?mid+(variant.smallP||0)*Math.max(0,Math.min(1,(18-pres.length)/6)):1))+tuneGate*(variant.repeatP||0)*Number((P[k]||0)>0);oc[i*stride+j]=(oppCost[k]||0)*(1+(variant.boostO||0)*tuneGate*(mid+(variant.smallO||0)*Math.max(0,Math.min(1,(18-pres.length)/6))))+tuneGate*(variant.repeatO||0)*Number((O[k]||0)>0);}
+  // Conditional future co-attendance, excluding locked partner conflicts.
+  if(opportunityPlan&&(variant.futureP||variant.futureO)&&tuneGate>0){
+    const Pleft=new Uint16Array(stride*stride),Oleft=new Uint16Array(stride*stride),left=new Uint16Array(stride);
+    const fixed=new Set(S.fixed.map(f=>kk(f.a,f.b)));
+    for(let r=S.rounds.length+1;r<opportunityPlan.length;r++){
+      const active=[],mate=new Map();for(const m of opportunityPlan[r].m)for(const t of [m.a,m.b]){active.push(...t);if(fixed.has(kk(...t))){mate.set(t[0],t[1]);mate.set(t[1],t[0]);}}
+      for(const a of active)left[ix[a]]++;
+      for(let a=0;a<active.length;a++)for(let b=a+1;b<active.length;b++){
+        const u=active[a],v=active[b],i=ix[u],j=ix[v];
+        if(!mate.has(u)&&!mate.has(v)){Pleft[i*stride+j]++;Pleft[j*stride+i]++;}
+        if(mate.get(u)!==v){Oleft[i*stride+j]++;Oleft[j*stride+i]++;}
+      }
+    }
+    for(let i=0;i<stride;i++)for(let j=i+1;j<stride;j++){
+      const k=kk(pres[i].id,pres[j].id),l=Math.min(left[i],left[j]),a=i*stride+j,b=j*stride+i;
+      const scarcity=n=>Math.pow(1/(1+n),variant.futurePower||.5)-Math.pow(1/(1+l),variant.futurePower||.5);
+      const p=!(P[k]||0)&&!fixed.has(k)?(variant.futureP||0)*scarcity(Pleft[a]):0;
+      const o=!(O[k]||0)?(variant.futureO||0)*scarcity(Oleft[a]):0;
+      pc[a]-=p;pc[b]-=p;oc[a]-=o;oc[b]-=o;
+    }
+  }
+  // Experimental: reward first-time relationships in under-covered same/opposite-sex pools.
+  if(tuneGate>0&&(variant.poolP||variant.poolO||variant.poolCountP||variant.poolCountO)){
+    const fixedLinks=new Set(S.fixed.map(f=>kk(f.a,f.b)));
+    const pools=(map,isP)=>Array.from({length:stride},(_,i)=>{
+      const cap=[0,0],uniq=[0,0],occ=[0,0];if(!sx[i])return {cap,uniq,occ};
+      for(let j=0;j<stride;j++){if(i===j||!sx[j]||(isP&&fixedLinks.has(kk(pres[i].id,pres[j].id))))continue;const g=Number(sx[i]!==sx[j]),n=map[kk(pres[i].id,pres[j].id)]||0;cap[g]++;uniq[g]+=Number(n>0);occ[g]+=n;}
+      return {cap,uniq,occ};
+    });
+    for(const [map,ar,isP,w,wc] of [[P,pc,true,variant.poolP||0,variant.poolCountP||0],[O,oc,false,variant.poolO||0,variant.poolCountO||0]]){
+      if(!w&&!wc)continue;const ps=pools(map,isP);
+      const gap=(i,g,field)=>{const q=ps[i];if(!q.cap[0]||!q.cap[1])return 0;const h=1-g;return q[field][h]/q.cap[h]-q[field][g]/q.cap[g];};
+      for(let i=0;i<stride;i++)for(let j=i+1;j<stride;j++){const k=kk(pres[i].id,pres[j].id);if(!sx[i]||!sx[j]||(isP&&fixedLinks.has(k)))continue;const g=Number(sx[i]!==sx[j]),n=map[k]||0;
+        const d=-tuneGate*(w*Number(n===0)*(gap(i,g,'uniq')+gap(j,g,'uniq'))/2+wc*(gap(i,g,'occ')+gap(j,g,'occ'))/2);
+        ar[i*stride+j]+=d;ar[j*stride+i]+=d;
+      }
+    }
+  }
   // Unknown gender is not penalized. Equal male/female counts across both teams is ideal.
+  // Pool centering: separate the cost of selecting a relationship category from
+  // the cost of choosing a particular person inside that category. Preserve all
+  // differences inside a category; never apply to unknown or fixed-link cases.
+  if(variant.center && tuneGate>0 && sx.every(x=>x>0) && !S.fixed.length && S.preference==='base'){
+    const strength=variant.center*Math.min(1,Math.max(0,(expectedPlays-4)/8));
+    const cat=(i,j)=>sx[i]===sx[j]?sx[i]-1:2;
+    for(const ar of [pc,oc]){
+      const sums=[0,0,0],sizes=[0,0,0];
+      for(let i=0;i<stride;i++)for(let j=i+1;j<stride;j++){const g=cat(i,j);sums[g]+=ar[i*stride+j];sizes[g]++;}
+      for(let i=0;i<stride;i++)for(let j=i+1;j<stride;j++){const g=cat(i,j),d=strength*sums[g]/Math.max(1,sizes[g]);ar[i*stride+j]-=d;ar[j*stride+i]-=d;}
+    }
+  }
   const seen=new Uint16Array(stride*stride),burden=new Float64Array(stride);for(let i=0;i<stride;i++){let excess=0,encounters=0;for(let j=0;j<stride;j++){const n=O[kk(pres[i].id,pres[j].id)]||0;seen[i*stride+j]=n;excess+=Math.max(0,n-1);encounters+=n;}burden[i]=Math.max(0,excess-Math.max(0,encounters-(stride-1)));}const bonus=(i,x,y)=>{const k=(x>0?1:0)+(y>0?1:0);return (k===2?(25+25*Math.max(0,Math.min(1,(stride-12)/6))):0)+(5+5*Math.max(0,Math.min(1,(stride-12)/6)))*(2*burden[i]*k+k*k)};const countSex=Object.fromEntries([...Object.values(S.removedPlayers||{}),...S.players].map(p=>[p.id,S.considerGender===false?'u':p.sex])),numM=pres.filter(p=>p.sex==='m').length,numF=pres.filter(p=>p.sex==='f').length,pM=numM/(numM+numF||1),pF=1-pM,ratio=Math.min(numM,numF)/Math.max(1,numM,numF),targets=[2*pM*pF,pM*pM,pF*pF],counts=[0,0,0];
   const pref=preferenceAvailable(pres)?S.preference:'base';
+  const genderStandardFix=!!variant.genderStandardFix&&S.considerGender!==false&&pref==='base'&&sx.every(v=>v>0)&&!S.fixed.some(f=>ids.has(f.a)&&ids.has(f.b))&&Math.min(numM,numF)>1;
+  const genderLarge=genderStandardFix?Math.max(0,Math.min(1,(pres.length-18)/18))*Math.max(0,Math.min(1,(cap/4-3)/3)):0;
   if(pref==='same'||pref==='mix'){
     const x=targets[0],z=pref==='same'?0.4*x:x+0.8*(2*Math.min(pM,pF)-x);
     targets.splice(0,3,z,pM-z/2,pF-z/2);
@@ -383,16 +497,204 @@ function genRound(){
     const floor=pref==='same'?12+24*Math.max(0,Math.min(1,(pres.length-18)/18)):24;
     weight=Math.max(weight,floor*Math.min(1,pres.length/18)*ratio**4*gate);
   }
-  const reward=targets.map((t,k)=>Array.from({length:nc},(_,j)=>weight*Math.max(0,Math.min(1,0.5+(t*(valid+nc)-counts[k]-j-0.5)/Math.max(1,nc)))));
-  const cost=()=>{let c=0,k0=0,k1=0,k2=0;for(let i=0;i<teams.length;i+=2){const A=teams[i],B=teams[i+1],a=ix[A.p[0]],b=ix[A.p[1]],d=ix[B.p[0]],e=ix[B.p[1]];let v=0;if(!A.fx)v+=pc[a*stride+b];if(!B.fx)v+=pc[d*stride+e];v+=oc[a*stride+d];v+=oc[a*stride+e];v+=oc[b*stride+d];v+=oc[b*stride+e];const ad=seen[a*stride+d],ae=seen[a*stride+e],bd=seen[b*stride+d],be=seen[b*stride+e];v+=bonus(a,ad,ae)+bonus(b,bd,be)+bonus(d,ad,bd)+bonus(e,ae,be);if(sx[a]&&sx[b]&&sx[d]&&sx[e]){const l=sx[a]+sx[b],r=sx[d]+sx[e];if(l===r){if(l===3)v-=reward[0][k0++];else if(l===2)v-=reward[1][k1++];else if(l===4)v-=reward[2][k2++];}else v+=penalty*(Math.abs(l-r)===2?Math.max(1, Math.min(pres.length,36)/9):1);}c+=v;c+=fc[a];c+=fc[b];c+=fc[d];c+=fc[e];}return c};
+  if(pref==='base'&&variant.standardReward)weight=Math.max(weight,variant.standardReward*known*gate*ratio**2);
+  if(pref==='base'&&variant.targetMixed&&minorityGateForMix()){const z=Math.min(2*Math.min(pM,pF),numM*numF/(2*Math.max(1,nc)*targetRounds));targets.splice(0,3,z,pM-z/2,pF-z/2);weight=Math.max(weight,(variant.mixWeight||0)*known*gate*ratio**2);}
+  if(genderLarge>0){
+    // Keep the standard mix share between the natural ratio and the former target.
+    // This preserves the small-scale relationship strategy and respects sex scarcity.
+    const natural=2*pM*pF, ceiling=natural+(2*Math.min(pM,pF)-natural)*(variant.genderMixCeiling??.25);
+    const z=targets[0]-genderLarge*Math.max(0,targets[0]-ceiling);
+    targets.splice(0,3,z,pM-z/2,pF-z/2);
+    weight=Math.max(weight,(variant.genderFormatWeight||300)*genderLarge*gate*ratio**2);
+  }
+  if(pref==='base'&&variant.capacityTarget&&minorityGateForMix()&&known===1){
+    // Target the smallest mixed share that minimizes the theoretical lower bound on
+    // repeat edges. Expected appearances assume equal participation and only M-M/F-F/mixed formats.
+    const G=Math.max(1,nc)*targetRounds,cm=numM*(numM-1)/2,cf=numF*(numF-1)/2,cd=numM*numF;
+    const upper=Math.floor(2*Math.min(pM,pF)*G+1e-8),natural=2*pM*pF*G;
+    let best=Infinity,xbest=natural;for(let x=0;x<=upper;x++){
+      const o=Math.max(0,4*pM*G-x-cm)+Math.max(0,4*pF*G-x-cf)+Math.max(0,2*x-cd);
+      const p=Math.max(0,2*pM*G-x-cm)+Math.max(0,2*pF*G-x-cf)+Math.max(0,2*x-cd);
+      const val=o+(variant.capacityPairWeight||1)*p+0.001*Math.abs(x-natural);if(val<best){best=val;xbest=x;}
+    }
+    const z=xbest/G;targets.splice(0,3,z,pM-z/2,pF-z/2);weight=Math.max(weight,(variant.capacityWeight||100)*known*gate*ratio**2);
+  }
+  if(pref==='base'&&variant.collisionTarget&&minorityGateForMix()&&known===1){
+    const G=nc*targetRounds,cm=numM*(numM-1)/2,cf=numF*(numF-1)/2,cd=numM*numF;
+    const lower=(k,n)=>{if(!n)return k>1e-8?Infinity:0;const q=Math.floor(Math.max(0,k)/n),r=Math.max(0,k)-q*n;return n*q*(q-1)/2+r*q;};
+    let best=Infinity,xbest=0;const upper=Math.floor(2*Math.min(pM,pF)*G+1e-8);
+    for(let x=0;x<=upper;x++){
+      const o=lower(4*pM*G-x,cm)+lower(4*pF*G-x,cf)+lower(2*x,cd);
+      const p=lower(2*pM*G-x,cm)+lower(2*pF*G-x,cf)+lower(2*x,cd);
+      const val=o+(variant.collisionPair||2)*p+.0001*Math.abs(x-2*pM*pF*G);
+      if(val<best){best=val;xbest=x;}
+    }
+    const z=xbest/G;targets.splice(0,3,z,pM-z/2,pF-z/2);
+    weight=Math.max(weight,(variant.collisionWeight||100)*known*gate*ratio**2);
+  }
+  if(pref==='base'&&variant.integerTarget&&minorityGateForMix()&&known===1){
+    const G=nc*targetRounds,cm=numM*(numM-1)/2,cf=numF*(numF-1)/2,cd=numM*numF;
+    // Integer portfolio, with expected male/female slots rounded to the closest even number.
+    const male=Math.max(0,Math.min(4*G,2*Math.round(2*pM*G))),female=4*G-male;
+    const lower=(k,n)=>{if(!n)return k?Infinity:0;const q=Math.floor(k/n),r=k-q*n;return n*q*(q-1)/2+r*q;};
+    let best=Infinity,xb=0,mb=0,fb=0;
+    for(let x=0;x<=G;x++){const m=(male-2*x)/4,f=(female-2*x)/4;if(m<0||f<0||!Number.isInteger(m)||!Number.isInteger(f))continue;
+      const o=lower(4*m+x,cm)+lower(4*f+x,cf)+lower(2*x,cd),p=lower(2*m,cm)+lower(2*f,cf)+lower(2*x,cd);
+      const val=o+(variant.collisionPair||1)*p+.0001*Math.abs(x-2*pM*pF*G);
+      if(val<best){best=val;xb=x;mb=m;fb=f;}}
+    if(Number.isFinite(best)){
+      // Allow a small theoretical opponent/pair-score tradeoff in exchange for more same-sex games.
+      const slack=(variant.portfolioSlack||0)*G;
+      if(slack>0){for(let x=0;x<xb;x++){const m=(male-2*x)/4,f=(female-2*x)/4;if(m<0||f<0||!Number.isInteger(m)||!Number.isInteger(f))continue;const o=lower(4*m+x,cm)+lower(4*f+x,cf)+lower(2*x,cd),p=lower(2*m,cm)+lower(2*f,cf)+lower(2*x,cd);if(o+(variant.collisionPair||1)*p<=best+slack){xb=x;mb=m;fb=f;break;}}}
+      targets.splice(0,3,xb/G,mb/G,fb/G);weight=Math.max(weight,(variant.collisionWeight||100)*known*gate*ratio**2);}
+  }
+  function minorityGateForMix(){return Math.min(numM,numF)>1;}
+  // A portfolio prefix uses all matches, not only gender-symmetric matches.
+  // Use a tolerance of one game to avoid unnecessary forcing when the
+  // target cannot be reached exactly in a round.
+  const pastGames=S.rounds.reduce((a,r)=>a+r.m.length,0);
+  // Recommended format portfolio, never a hard constraint. The scale fades
+  // with gender imbalance; do not apply to explicit preferences or fixed pairs.
+  const formatRules={2:[1,0,0,0,.60],3:[1,0,0,1,.50],4:[2,0,0,1,.625],5:[2,1,1,2,.50],6:[3,1,1,2,5/9],7:[3,1,1,2,4/7],8:[4,1,1,2,.625]};
+  const formatRule=formatRules[nc];
+  let formatScale=variant.formatPattern&&genderStandardFix&&formatRule?gate*Math.max(0,Math.min(1,(ratio-.5)/.3)):0;
+  const formatParameters=nc>=5?[350,180,50]:[140,100,25];
+  let adaptiveMixFloor=0;
+  if(variant.formatAdaptive&&formatScale>0){
+    // Same-sex opponent edges are the scarce resource when increasing same-sex
+    // games. As existing edge usage grows, lower the proposed format reward.
+    const male=pres.filter(p=>p.sex==='m'),female=pres.filter(p=>p.sex==='f');
+    const saturation=ps=>{let used=0,total=0;for(let i=0;i<ps.length;i++)for(let j=i+1;j<ps.length;j++){total++;used+=Number((O[kk(ps[i].id,ps[j].id)]||0)>0);}return total?used/total:1;};
+    const pressure=Math.max(saturation(male),saturation(female));
+    const unused=ps=>{let n=0;for(let i=0;i<ps.length;i++)for(let j=i+1;j<ps.length;j++)n+=Number(!(O[kk(ps[i].id,ps[j].id)]||0));return n;};
+    const spent=Object.values(O).reduce((s,k)=>s+k*(k-1)/2,0),games=nc*Math.max(1,targetRounds-S.rounds.length);
+    const budget=Math.max(0,(variant.formatBudgetOpp??Infinity)-spent);
+    // Necessary capacity bound for symmetric formats: same-sex opponent slots
+    // = 4*games-2*mixed. Unused edges and the baseline repeat budget constrain
+    // the number of same-sex games. This is a search heuristic, not a guarantee.
+    adaptiveMixFloor=Math.max(0,Math.min(2*Math.min(pM,pF),(4*games-unused(male)-unused(female)-budget)/(2*games)));
+    const room=Math.max(.05,Math.min(1,(1-adaptiveMixFloor)/Math.max(.01,1-formatRule[4])));
+    const fade=Math.max(.05,(1-pressure*pressure))*Math.min(1,Math.sqrt(12/targetRounds))*room;
+    for(let i=0;i<formatParameters.length;i++)formatParameters[i]*=fade;
+  }
+
+  const formatPatterns=[];
+  if(formatScale>0){
+    const [minMix,minMale,minFemale,minSame,share]=formatRule;
+    // Keep the target feasible under the actual population's gender ratio.
+    const z=Math.min(Math.max(share,adaptiveMixFloor),2*Math.min(pM,pF));
+
+    for(let x=0;x<=nc;x++)for(let m=0;m<=nc-x;m++){
+      const f=nc-x-m;
+      if(2*x+4*m>numM||2*x+4*f>numF)continue;
+      if(nc===2?((x===2)||(m===1&&f===1)):(x>=minMix&&m>=minMale&&f>=minFemale&&m+f>=minSame))formatPatterns.push([x,m,f]);
+    }
+    if(formatPatterns.length){targets.splice(0,3,z,pM-z/2,pF-z/2);weight=Math.max(weight,formatParameters[1]*formatScale);}
+    else formatScale=0;
+  }
+  const formatStride=nc+1,formatCost=new Float64Array(formatStride**3);
+  if(formatPatterns.length)for(let x=0;x<=nc;x++)for(let m=0;m<=nc-x;m++)for(let f=0;f<=nc-x-m;f++){
+    // Missing desired courts, not a mandatory composition. Invalid/odd courts
+    // are already charged separately in the original objective.
+    const miss=Math.min(...formatPatterns.map(([a,b,c])=>Math.max(0,a-x)+Math.max(0,b-m)+Math.max(0,c-f)));
+    formatCost[(x*formatStride+m)*formatStride+f]=formatParameters[0]*formatScale*miss;
+  }
+
+  const mixPrefix=targets[0]*(pastGames+nc);
+  const mixBudgetOn=variant.mixBudget&&pref==='base'&&known===1&&minorityGateForMix();
+  const reward=targets.map((t,k)=>Array.from({length:nc},(_,j)=>{
+    const prior=weight*Math.max(0,Math.min(1,0.5+(t*(valid+nc)-counts[k]-j-0.5)/Math.max(1,nc)));
+    if(formatScale>0){const deficit=t*(pastGames+nc)-counts[k]-j;return prior+formatParameters[2]*formatScale*Math.max(-3,Math.min(3,2*deficit-1));}
+    if(genderLarge>0){const deficit=t*(pastGames+nc)-counts[k]-j;return prior+(variant.genderFormatDebt||80)*genderLarge*gate*ratio**2*Math.max(-3,Math.min(3,2*deficit-1));}
+    if(variant.portfolioDebt&&pref==='base'&&known===1&&minorityGateForMix()){
+      // Marginal reduction of squared shortfall in the target prefix counts.
+      const expected= t*(valid+nc), deficit=expected-counts[k]-j;
+      const exposureNow=Math.max(1,(S.rounds.length+1)*cap/pres.length/8);
+      return prior+variant.portfolioDebt*gate*ratio**2*exposureNow**(variant.debtExponent||1)*Math.max(-3,Math.min(3,2*deficit-1));
+    }
+    if(!variant.futureBudget||pref!=='base'||known!==1||!minorityGateForMix())return prior;
+    const goal=nc*targetRounds,remaining=Math.max(nc,goal-S.rounds.length*nc),need=t*goal-counts[k]-j;
+    // Full-session budget: use remaining capacity instead of only comparing the prefix ratio.
+    // A negative balance is penalized; urgency rises if remaining matches are scarce.
+    const urgency=Math.max(-1,Math.min(1,(need-.5)/remaining));
+    const pressure=Math.max(-1,Math.min(1,(need-t*remaining)/Math.max(nc,Math.sqrt(remaining*nc))));
+    return prior+(variant.futureBudget||0)*gate*ratio**2*(urgency+pressure);
+  }));
+  const nMinor=Math.min(numM,numF),minorityGate=Math.max(0,Math.min(1,(nMinor-1)/3));
+  const totalScale=variant.adapt?variant.floor+(1-variant.floor)*Math.max(0,Math.min(1,(30-pres.length)/18))**2:1-(variant.taper||0)*Math.max(0,Math.min(1,(pres.length-12)/24));
+  const genderExposure=variant.genderRamp?(S.rounds.length+1)*cap/pres.length:expectedPlays;
+  const oddExposure=Math.min(variant.genderCap||4,Math.max(1,genderExposure/8)**(variant.longGender||0));
+  const balanceScale=variant.scaled?Math.max(0,Math.min(1,((variant.scaleEnd||36)-pres.length)/((variant.scaleEnd||36)-12)))**2:1;
+  const registered=new Set(S.fixed.map(f=>kk(f.a,f.b)));
+  const relation=(a,b,d,e)=>{const ad=seen[a*stride+d],ae=seen[a*stride+e],bd=seen[b*stride+d],be=seen[b*stride+e];return pc[a*stride+b]+pc[d*stride+e]+oc[a*stride+d]+oc[a*stride+e]+oc[b*stride+d]+oc[b*stride+e]+bonus(a,ad,ae)+bonus(b,bd,be)+bonus(d,ad,bd)+bonus(e,ae,be);};
+  const canConvert=(A,B,a,b,d,e)=>variant.look&&sx[a]&&sx[b]&&sx[d]&&sx[e]&&Math.abs(sx[a]+sx[b]-sx[d]-sx[e])===2&&!A.fx&&!B.fx&&!registered.has(kk(...A.p))&&!registered.has(kk(...B.p));
+  const convertFirst=(a,b,d,e)=>relation(a,d,b,e)<=relation(a,e,b,d);
+  const cost=()=>{let c=0,k0=0,k1=0,k2=0,odd1=0,odd3=0;for(let i=0;i<teams.length;i+=2){const A=teams[i],B=teams[i+1];let a=ix[A.p[0]],b=ix[A.p[1]],d=ix[B.p[0]],e=ix[B.p[1]],v=0;if(canConvert(A,B,a,b,d,e)){if(convertFirst(a,b,d,e)){const old=b;b=d;d=old;}else{const old=b;b=e;e=d;d=old;}v+=variant.lookFee||0;}if(!A.fx)v+=pc[a*stride+b];if(!B.fx)v+=pc[d*stride+e];v+=oc[a*stride+d];v+=oc[a*stride+e];v+=oc[b*stride+d];v+=oc[b*stride+e];const ad=seen[a*stride+d],ae=seen[a*stride+e],bd=seen[b*stride+d],be=seen[b*stride+e];v+=bonus(a,ad,ae)+bonus(b,bd,be)+bonus(d,ad,bd)+bonus(e,ae,be);if(sx[a]&&sx[b]&&sx[d]&&sx[e]){const l=sx[a]+sx[b],r=sx[d]+sx[e];if(l+r===5)odd3++;if(l+r===7)odd1++;if(l===r){if(l===3)v-=reward[0][k0++];else if(l===2)v-=reward[1][k1++];else if(l===4)v-=reward[2][k2++];}else v+=penalty*(Math.abs(l-r)===2?Math.max(1, Math.min(pres.length,36)/9):1)+(Math.abs(l-r)===2?(variant.crossExtra||0):(variant.tripleExtra||0))*Math.min(1,penalty/40)*balanceScale;}if(sx[a]&&sx[b]&&sx[d]&&sx[e]){const total=sx[a]+sx[b]+sx[d]+sx[e];if(total===5||total===7)v+=((variant.totalOdd||0)+(variant.midOdd||0)*mid)*minorityGate*totalScale*oddExposure*(overlapPolicy?(variant.lockedOddScale??1):1);else if(Math.abs(sx[a]+sx[b]-sx[d]-sx[e])===2)v+=(overlapPolicy?(variant.lockedCrossPenalty||0):0)+((variant.totalCross||0)+(variant.midCross||0)*mid+(variant.smallCross||0)*Math.max(0,Math.min(1,(18-pres.length)/6)))*minorityGate*totalScale;}c+=v;c+=fc[a];c+=fc[b];c+=fc[d];c+=fc[e];}return c+(formatScale>0?formatCost[(k0*formatStride+k1)*formatStride+k2]:0)+(mixBudgetOn?variant.mixBudget*Math.max(0,Math.abs(counts[0]+k0-mixPrefix)-.5)**2+(variant.minOdd||0)*(odd1+odd3):0)+(variant.oppositePenalty||0)*balanceScale*Math.min(odd1,odd3)+(variant.totalOpposite||0)*minorityGate*totalScale*oddExposure*Math.min(odd1,odd3)+(genderStandardFix&&cap<=8?(variant.genderOppositePrice??2500)*Math.max(1,(S.rounds.length+1)/12)*Math.min(odd1,odd3):0)};
+  // Pack a group of up to 12 active players by subset dynamic programming.
+  // For larger rounds, divide complete courts into groups of <=3 courts.
+  // Match cost is additive except for format-count rewards; use first marginal
+  // as a proposal heuristic, then accept only by the original full round cost.
+  const packEnabled=variant.pack&&minorityGate>0&&S.considerGender!==false&&sx.every(v=>v>0)&&pref==='base';
+  const pack=()=>{
+    const old=teams.slice(),oldCost=cost(),order=shuffle(Array.from({length:teams.length/2},(_,i)=>i));
+    for(let q=0;q<order.length;q+=3){
+      const slots=order.slice(q,q+3).flatMap(j=>[2*j,2*j+1]),ts=slots.map(j=>teams[j]);
+      const ids=ts.flatMap(t=>t.p),K=ids.length,full=(1<<K)-1,lock=new Int8Array(K).fill(-1),loc=new Map(ids.map((id,i)=>[id,i]));
+      for(const t of ts)if(t.fx){let a=loc.get(t.p[0]),b=loc.get(t.p[1]);lock[a]=b;lock[b]=a;}
+      const opts=Array.from({length:K},()=>[]);
+      const cand=(a,b,d,e)=>{
+        if((lock[a]>=0&&lock[a]!==b)||(lock[b]>=0&&lock[b]!==a)||(lock[d]>=0&&lock[d]!==e)||(lock[e]>=0&&lock[e]!==d))return null;
+        const x=ix[ids[a]],y=ix[ids[b]],u=ix[ids[d]],v=ix[ids[e]],l=sx[x]+sx[y],r=sx[u]+sx[v];
+        if(Math.abs(l-r)===2)return null;
+        const f1=lock[a]===b,f2=lock[d]===e;
+        let c=relation(x,y,u,v)-(f1?pc[x*stride+y]:0)-(f2?pc[u*stride+v]:0);
+        if(l===r)c-=reward[l===3?0:l===2?1:2][0];
+        else c+=penalty+(variant.tripleExtra||0)*Math.min(1,penalty/40)*balanceScale+((variant.totalOdd||0)+(variant.midOdd||0)*mid)*minorityGate*totalScale*oddExposure;
+        return {c,ts:[{p:[ids[a],ids[b]],fx:+f1},{p:[ids[d],ids[e]],fx:+f2}]};
+      };
+      for(let a=0;a<K;a++)for(let b=a+1;b<K;b++)for(let d=b+1;d<K;d++)for(let e=d+1;e<K;e++){
+        let best=null;for(const z of [cand(a,b,d,e),cand(a,d,b,e),cand(a,e,b,d)])if(z&&(!best||z.c<best.c))best=z;
+        if(best)opts[a].push({...best,mask:(1<<a)|(1<<b)|(1<<d)|(1<<e)});
+      }
+      const memo=new Float64Array(1<<K).fill(NaN),choice=new Array(1<<K);memo[0]=0;
+      const solve=mask=>{if(!Number.isNaN(memo[mask]))return memo[mask];const a=31-Math.clz32(mask&-mask);let v=Infinity;for(const z of opts[a])if((mask&z.mask)===z.mask){const c=z.c+solve(mask^z.mask);if(c<v){v=c;choice[mask]=z;}}return memo[mask]=v;};
+      if(!Number.isFinite(solve(full)))continue;
+      let mask=full,pos=0;while(mask){const z=choice[mask];for(const t of z.ts)teams[slots[pos++]]=t;mask^=z.mask;}
+    }
+    if(cost()>oldCost+1e-8)for(let i=0;i<teams.length;i++)teams[i]=old[i];
+  };
+  if(packEnabled){
+    pack();
+    // Evaluate alternative attendance before annealing; restore teams and bench together.
+    for(let k=0;k<(variant.packAttendance||0)&&bench.length;k++){
+      const old=teams.map(t=>({p:[...t.p],fx:t.fx})),oldBench=bench.map(u=>u.m[0]),oldCost=cost();
+      const candidates=[];for(let i=0;i<teams.length;i++)if(!teams[i].fx)for(let a=0;a<2;a++){
+        const id=teams[i].p[a];if(fixedIds.has(id)||debt(id)!==threshold)continue;
+        for(let b=0;b<bench.length;b++){const v=bench[b].m[0];if(riskMap[v]<=riskMap[id]+1e-9&&(!quotaOn||sex[id]===sex[v]))candidates.push([i,a,b]);}
+      }
+      if(!candidates.length)break;
+      const [i,a,b]=candidates[rnd(candidates.length)];[teams[i].p[a],bench[b].m[0]]=[bench[b].m[0],teams[i].p[a]];
+      pack();if(cost()>oldCost+1e-8){for(let j=0;j<teams.length;j++)teams[j]=old[j];for(let j=0;j<bench.length;j++)bench[j].m[0]=oldBench[j];}
+    }
+  }
   let cur=cost(),best=cur,bestT=teams.map(t=>({p:[...t.p],fx:t.fx}));
-  for(let it=0;it<5000;it++){
+  const iterations=minorityGate>0?(variant.iterations||5000):5000;
+  for(let it=0;it<iterations;it++){
+    if(packEnabled&&variant.packRefresh&&it>0&&it%Math.max(1,Math.floor(iterations/4))===0){pack();cur=cost();if(cur<best){best=cur;bestT=teams.map(t=>({p:[...t.p],fx:t.fx}));}}
     const i=rnd(teams.length),j=rnd(teams.length);let sw;const z=Math.random();
-    if(z<.25&&bench.length){const k=rnd(bench.length),u=bench[k],a=rnd(2);if(u.fx){continue}else{if(teams[i].fx||fixedIds.has(teams[i].p[a])||debt(teams[i].p[a])!==threshold)continue;sw=()=>{const old=teams[i].p[a];teams[i].p[a]=u.m[0];u.m[0]=old}}}
+    if(packEnabled&&variant.doubleBench&&z<.09&&bench.length>=2){
+      const a=rnd(2),b=rnd(2),k=rnd(bench.length),h=rnd(bench.length);if(k===h||i===j&&a===b||teams[i].fx||teams[j].fx)continue;
+      const x=teams[i].p[a],y=teams[j].p[b],u=bench[k].m[0],v=bench[h].m[0];
+      if(fixedIds.has(x)||fixedIds.has(y)||debt(x)!==threshold||debt(y)!==threshold||riskMap[u]>riskMap[x]+1e-9||riskMap[v]>riskMap[y]+1e-9)continue;
+      if(quotaOn&&(sex[x]!==sex[u]||sex[y]!==sex[v]))continue;
+      sw=()=>{[teams[i].p[a],bench[k].m[0]]=[bench[k].m[0],teams[i].p[a]];[teams[j].p[b],bench[h].m[0]]=[bench[h].m[0],teams[j].p[b]];};
+    }else if(variant.guided&&minorityGate>0&&z<.12){const k=i^1;if(teams[i].fx||teams[k].fx)continue;const a=rnd(2),b=rnd(2);if(!sx[ix[teams[i].p[a]]]||!sx[ix[teams[k].p[b]]]||sx[ix[teams[i].p[a]]]===sx[ix[teams[k].p[b]]])continue;sw=()=>{[teams[i].p[a],teams[k].p[b]]=[teams[k].p[b],teams[i].p[a]]}}
+    else if(z<.25&&bench.length){const k=rnd(bench.length),u=bench[k],a=rnd(2);if(u.fx){continue}else{if(teams[i].fx||fixedIds.has(teams[i].p[a])||debt(teams[i].p[a])!==threshold)continue;if(variant.streakGuard&&streakGate>0&&riskMap[u.m[0]]>riskMap[teams[i].p[a]]+1e-9)continue;if(quotaOn&&sex[u.m[0]]!==sex[teams[i].p[a]])continue;sw=()=>{const old=teams[i].p[a];teams[i].p[a]=u.m[0];u.m[0]=old}}}
     else if(i!=j&&z<.65){if(teams[i].fx||teams[j].fx)continue;const a=rnd(2),b=rnd(2);sw=()=>{[teams[i].p[a],teams[j].p[b]]=[teams[j].p[b],teams[i].p[a]]}}
     else if(i!=j){sw=()=>{[teams[i],teams[j]]=[teams[j],teams[i]]}}else continue;
-    sw();const c=cost(),temp=it<4000?350*(1-it/4000):0;if(c<=cur||(temp>0&&Math.random()<Math.exp((cur-c)/temp))){cur=c;if(c<best){best=c;bestT=teams.map(t=>({p:[...t.p],fx:t.fx}))}}else sw();
+    sw();const c=cost(),temp=it<iterations*.8?(minorityGate>0?(variant.temperature||350):350)*(1-it/(iterations*.8)):0;if(c<=cur||(temp>0&&Math.random()<Math.exp((cur-c)/temp))){cur=c;if(c<best){best=c;bestT=teams.map(t=>({p:[...t.p],fx:t.fx}))}}else sw();
   }
+  if(variant.look)for(let j=0;j<bestT.length;j+=2){const A=bestT[j],B=bestT[j+1],a=ix[A.p[0]],b=ix[A.p[1]],d=ix[B.p[0]],e=ix[B.p[1]];if(canConvert(A,B,a,b,d,e)){const [x,y]=A.p,[z,w]=B.p;if(convertFirst(a,b,d,e)){A.p=[x,z];B.p=[y,w];}else{A.p=[x,w];B.p=[y,z];}}}
   // Optional local repair: no extra relationship cost or individual repeat burden.
   // Enumerate one court (2 alternatives) or two courts (at most 315 partitions).
   const core=(A,B)=>{const a=ix[A.p[0]],b=ix[A.p[1]],d=ix[B.p[0]],e=ix[B.p[1]],ad=seen[a*stride+d],ae=seen[a*stride+e],bd=seen[b*stride+d],be=seen[b*stride+e];return (A.fx?0:pc[a*stride+b])+(B.fx?0:pc[d*stride+e])+oc[a*stride+d]+oc[a*stride+e]+oc[b*stride+d]+oc[b*stride+e]+bonus(a,ad,ae)+bonus(b,bd,be)+bonus(d,ad,bd)+bonus(e,ae,be)};
@@ -420,11 +722,51 @@ function genRound(){
       if(option){bestT[j]=option.ts[0];bestT[j+1]=option.ts[1];if(option.k>=0){bestT[option.k]=option.ts[2];bestT[option.k+1]=option.ts[3];}repairs++;}
     }
   }
-  const m=[];for(let i=0;i<bestT.length;i+=2)m.push({a:bestT[i].p,b:bestT[i+1].p});const play=new Set(m.flatMap(t=>[...t.a,...t.b]));S.rounds.push({m,...(repairs?{repairs}:{}),rest:shuffle(pres.filter(p=>!play.has(p.id)).map(p=>p.id)),...(relaxed.length?{relaxed}: {})});return true;
+  // Opposite 3:1 courts: preserve the selected players and every existing registered pair.
+  if(S.considerGender!==false && (variant.balanceRepair||genderStandardFix)){
+    const males=(A,B)=>{const v=[...A.p,...B.p].map(id=>sx[ix[id]]);return v.every(Boolean)?v.filter(x=>x===1).length:-1;};
+    const extraQuality=ts=>{const q=quality(ts);let opp=0,recentO=0,recentP=0,max=0,rep=0;for(let j=0;j<ts.length;j+=2){const A=ts[j],B=ts[j+1];for(const T of [A,B])if(!locked(T))recentP+=Number(recP.has(kk(...T.p)));for(const a of A.p)for(const b of B.p){const k=kk(a,b),n=O[k]||0;opp+=n;rep+=Number(n>0);max=Math.max(max,n);recentO+=Number(recO.has(k));}}return {...q,opp,recentO,recentP,max,rep};};
+    for(let j=0;j<bestT.length;j+=2){const mj=males(bestT[j],bestT[j+1]);if(mj!==1&&mj!==3)continue;
+      let chosen=null,score=Infinity;
+      for(let k=j+2;k<bestT.length;k+=2){if(males(bestT[k],bestT[k+1])!==4-mj)continue;
+        const original=[bestT[j],bestT[j+1],bestT[k],bestT[k+1]],old=extraQuality(original),protectedTeams=original.filter(locked),free=original.filter(t=>!locked(t)).flatMap(t=>t.p);
+        const check=ts=>{if(males(ts[0],ts[1])!==2||males(ts[2],ts[3])!==2)return;const q=extraQuality(ts);
+          if(genderStandardFix){if(q.cross>0)return;const diff=q.c-old.c;if(diff<score-1e-9){score=diff;chosen={ts,k};}return;}
+          if(q.cross>old.cross||q.max>old.max)return;
+          if(variant.balanceRepair===7||variant.balanceRepair===8){
+            const flex=variant.balanceRepair===8?1:0;
+            if(q.opp>old.opp+flex||q.pairs>old.pairs+flex||q.rep>old.rep+flex||q.c>old.c+600||q.recentO>old.recentO+2||q.recentP>old.recentP+flex)return;
+            const diff=q.c-old.c;if(diff<score-1e-9){score=diff;chosen={ts,k};}return;
+          }
+          if(variant.balanceRepair>=5){
+            if(q.opp>old.opp||q.pairs>old.pairs||q.rep>old.rep||q.recentO>old.recentO+(variant.balanceRepair===5?0:1)||q.recentP>old.recentP||q.c>old.c+(variant.balanceRepair===5?500:800))return;
+            if(variant.balanceRepair===5)for(const [id,v] of q.by){const o=old.by.get(id);if(v.repeat>o.repeat||v.max>o.max||v.pair>o.pair)return;}
+            const diff=q.c-old.c;if(diff<score-1e-9){score=diff;chosen={ts,k};}return;
+          }
+          const loose=variant.balanceRepair>=4;
+          if(q.pairs>old.pairs+(loose?1:0)||q.opp>old.opp+(loose?1:0)||q.rep>old.rep+(loose?1:0)||q.recentO>old.recentO+(loose?1:0)||q.recentP>old.recentP)return;
+          if(q.c>old.c+(variant.balanceRepair===1?1e-9:variant.balanceRepair===2?80:variant.balanceRepair===4?160:240))return;
+          if(variant.balanceRepair===1)for(const [id,v] of q.by){const o=old.by.get(id);if(v.repeat>o.repeat||v.max>o.max||v.pair>o.pair)return;}
+          const diff=q.c-old.c;if(diff<score-1e-9){score=diff;chosen={ts,k};}};
+        const enumerate=(ps,ts)=>{if(!ps.length){for(const [a,b,c,d] of [[0,1,2,3],[0,2,1,3],[0,3,1,2]])check([ts[a],ts[b],ts[c],ts[d]]);return;}for(let i=1;i<ps.length;i++){if(fixedKeys.has(kk(ps[0],ps[i])))continue;enumerate(ps.filter((_,h)=>h!==0&&h!==i),[...ts,{p:[ps[0],ps[i]],fx:0}]);}};
+        enumerate(free,protectedTeams);
+      }
+      if(chosen){[bestT[j],bestT[j+1],bestT[chosen.k],bestT[chosen.k+1]]=chosen.ts;repairs++;}
+    }
+  }
+  const m=[];const actualStats=variant.fallback&&penalty>0?stats():null;
+  for(let i=0;i<bestT.length;i+=2){const A=bestT[i],B=bestT[i+1];let match={a:A.p,b:B.p};
+    if(actualStats&&kind(A,B)===2&&!locked(A)&&!locked(B)){
+      const [a,b]=A.p,[c,d]=B.p;
+      const opts=[{a:[a,c],b:[b,d]},{a:[a,d],b:[b,c]}];
+      const score=m=>{let p=0,o=0;for(const t of [m.a,m.b]){const k=kk(...t),n=actualStats.P[k]||0;p+=150*n*n+50*n+20*pairHistWeight*(hw.P[k]||0);}for(const x of m.a)for(const y of m.b){const k=kk(x,y),n=actualStats.O[k]||0;o+=100*n*n+100*Math.max(0,n-1)**2+20*histWeight*(hw.O[k]||0);}return p+o;};
+      opts.sort((x,y)=>score(x)-score(y));match={...opts[0],planned:{a:[...A.p],b:[...B.p]}};}
+    m.push(match);}
+  const play=new Set(m.flatMap(t=>[...t.a,...t.b]));S.rounds.push({m,...(repairs?{repairs}:{}),rest:shuffle(pres.filter(p=>!play.has(p.id)).map(p=>p.id)),...(relaxed.length?{relaxed}: {})});return true;
 }
 
 // Doubles: B (streak fairness) + E (decaying history) + continuous current-session opponent weight.
-const variant={p:[.8,.6,.4,.3,.2],o:[.6,.45,.3,.2,.1],kp:.5,ko:.5,norm:.5,recent:10,streak:35,extra:80,fp:.5,fo:.2,curve:true};
+let variant={"formatPattern":true,"genderOppositePrice":500,"genderStandardFix":true,"genderFormatWeight":100,"genderFormatDebt":15,"genderMixCeiling":0.65,"p":[0.8,0.6,0.4,0.3,0.2],"o":[0.6,0.45,0.3,0.2,0.1],"kp":0.5,"ko":0.5,"norm":0.5,"recent":10,"streak":35,"extra":80,"date":true,"fp":0.5,"fo":0.2,"curve":true,"totalOdd":600,"totalCross":65,"totalOpposite":50,"adapt":true,"floor":0.2,"iterations":40000,"boostP":1.1,"boostO":6,"midP":true,"midCross":120,"standardReward":0,"streakExtra":35,"streakGuard":true,"smallP":0.65,"midOdd":300,"smallCross":20,"guided":true,"fallback":true,"look":true,"lookFee":5,"temperature":450,"smallO":0.6,"repeatO":100,"repeatP":120,"targetMixed":true,"mixWeight":100,"historyScale":"blend","pairExponent":0.1,"roundExponent":0.5,"pairRoundExponent":0,"totalTarget":true,"preserveOff":true,"pairSmooth":0.05,"opportunityAuto":true,"opportunityTaper":false,"lockedCrossPenalty":10000,"lockedOddScale":0.1,"integratedRefine":false};
 // Mean spacing of each player's last five recorded sessions (excluding the current session).
 function frequencyFactors(h,rec){
   const out={};for(const [id,m] of Object.entries(rec)){
@@ -432,7 +774,19 @@ function frequencyFactors(h,rec){
     out[id]=ds.length>=2?Math.max(0,(ds.at(-1)-ds[0])/(ds.length-1)):Infinity;
   }return out;
 }
-function histMapsAdvanced(){
+// Prototype: interpolate tested anchor settings; taper for longer sessions.
+function autoOpportunityBlend(N,C,T,taperEnabled=true){
+  const clamp=(x,l,h)=>Math.min(h,Math.max(l,x));
+  if(N<4||C<1||T<1)return {pair:0,opp:0};
+  C=Math.min(C,Math.floor(N/4));
+  const x=(N+6*C)/2;
+  const pair=.5*clamp((x-12)/6,0,1);
+  const opp=pair*clamp(.5-(x-18)/60,.2,.5);
+  const games=T*4*C/N;
+  const taper=taperEnabled?Math.min(1,Math.sqrt(8/Math.max(1,games))):1;
+  return {pair:pair*taper,opp:opp*taper};
+}
+function histMapsAdvancedLegacy(){
   const h=S.hist||[],cnt={},rec={},P={},O={},R={};
   for(let i=h.length-1;i>=0;i--)for(const id of h[i].part){cnt[id]=(cnt[id]||0)+1;if(cnt[id]<=5)(rec[id]=rec[id]||new Map()).set(i,cnt[id]-1)}
   const freq=frequencyFactors(h,rec);h.forEach((s,i)=>{const dw=dateDecay(s.d);if(!dw)return;const exp={};
@@ -447,9 +801,35 @@ function histMapsAdvanced(){
         if(T===O&&rec[a].get(i)===0&&rec[b].get(i)===0)R[k]=(R[k]||0)+M[k]*scale*dw*f;
       }
     }
-  });return{P,O,R};
+  });
+  // Opportunity-adjusted history, shared five-session windows.
+  const activeCount=S.players.filter(p=>p.e&&p.on).length;
+  const blend=variant.opportunityAuto?autoOpportunityBlend(activeCount,S.courts,generationTarget||Number(S.bn)||12,variant.opportunityTaper!==false):null;
+  const b=blend?.pair??variant.opportunityPairBlend??variant.opportunityBlend??0;
+  const bo=blend?.opp??variant.opportunityOppBlend??(variant.opportunityPairOnly?0:b);
+  if((b>0 || bo>0) && h.length){
+    const eP={},eO={},aP={},aO={};
+    h.forEach((s,i)=>{const dw=dateDecay(s.d);if(!dw)return;
+      const gp={};for(const [k,n] of Object.entries(s.O)){const [a,b]=k.split('_');gp[a]=(gp[a]||0)+n;gp[b]=(gp[b]||0)+n;}
+      const ids=s.part.filter(id=>rec[id]?.has(i));const den=s.part.length-1;if(den<1)return;
+      for(let j=0;j<ids.length;j++)for(let l=j+1;l<ids.length;l++){
+        const a=ids[j],b=ids[l],k=kk(a,b),w=dw*variant.p[Math.max(rec[a].get(i),rec[b].get(i))];
+        const e=((gp[a]||0)+(gp[b]||0))/4/den;
+        eP[k]=(eP[k]||0)+w*e;eO[k]=(eO[k]||0)+w*2*e;
+        aP[k]=(aP[k]||0)+w*(s.P[k]||0);aO[k]=(aO[k]||0)+w*(s.O[k]||0);
+      }
+    });
+    const ids=S.players.filter(p=>p.e&&p.on).map(p=>p.id);
+    for(let i=0;i<ids.length;i++)for(let j=i+1;j<ids.length;j++){
+      const k=kk(ids[i],ids[j]);
+      const ratio=(a,e)=>Math.min(3,((a[k]||0)+1)/((e[k]||0)+1));
+      P[k]=(1-b)*(P[k]||0)+b*.8*ratio(aP,eP);
+      if(bo>0) O[k]=(1-bo)*(O[k]||0)+bo*.6*ratio(aO,eO);
+    }
+  }
+  return{P,O,R};
 }
-function histMaps(){
+function histMapsLegacy(){
   const h=S.hist||[],cnt={},rec={},P={},O={};
   for(let i=h.length-1;i>=0;i--)for(const id of h[i].part){cnt[id]=(cnt[id]||0)+1;if(cnt[id]<=5)(rec[id]=rec[id]||new Set()).add(i)}
   h.forEach((s,i)=>{
@@ -461,6 +841,8 @@ function histMaps(){
   });
   return{P,O};
 }
+function histMapsAdvanced(){const {P,O}=courtHistoryMaps();return {P,O,R:{}};}
+function histMaps(){const {P,O}=courtHistoryMaps();return {P,O};}
 function pruneHist(){
   const h=S.hist||[],keep=new Set(),cnt={};
   for(let i=h.length-1;i>=0;i--)for(const id of h[i].part){cnt[id]=(cnt[id]||0)+1;if(cnt[id]<=5)keep.add(i)}
@@ -474,7 +856,7 @@ function histDrop(id){
 }
 function recordSession(){
   if(!S.rounds.length)return;
-  const st=stats(S.cur+1),pm=new Map(S.players.map(p=>[p.id,p]));
+  const st=stats(S.cur+1,!!variant.shadowArchive),pm=new Map(S.players.map(p=>[p.id,p]));
   const ok=id=>pm.has(id)&&!pm.get(id).g;
   const part=[...new Set([...Object.keys(st.G),...Object.keys(st.R)].map(Number))].filter(ok);
   const P={},O={};
@@ -528,25 +910,537 @@ function downloadBK(){
   }catch(e){bkStatus(t,'ファイルを保存できませんでした。「コピー」またはテキストの長押しで保存してください。');}
   finally{if(a)a.remove();if(url)setTimeout(()=>URL.revokeObjectURL(url),60000);}
 }
+// Trial: look ahead by generating alternate blocks from the same prefix.
+function blockMetrics(rounds,hw){
+ const P=new Map(),O=new Map(),lp=new Map(),lo=new Map(),ps=new Map(),rs=new Map(),sx=new Map(S.players.map(p=>[p.id,p.sex])),fixed=new Set(S.fixed.map(f=>kk(f.a,f.b)));let pair=0,opp=0,odd=0,cross=0,ownP=0,ownO=0,hp=0,ho=0,fix=0,maxPlay=0,maxRest=0,maxPair=0,maxOpp=0,pLast=0,oLast=0,histP=0,histO=0;const fixedCounts=new Map(),last=S.hist.at(-1)||{P:{},O:{}},hist=S.hist.slice(-5);
+ for(const r of rounds){for(const id of r.rest){ps.set(id,0);rs.set(id,(rs.get(id)||0)+1);maxRest=Math.max(maxRest,rs.get(id));}for(const m of r.m){const fa=m.a.filter(i=>sx.get(i)==='f').length,fb=m.b.filter(i=>sx.get(i)==='f').length;if([...m.a,...m.b].every(i=>['m','f'].includes(sx.get(i)))){cross+=Number(Math.abs(fa-fb)===2);odd+=Number(Math.abs(fa-fb)===1);}
+ for(const [a,b] of [[m.a,m.b],[m.b,m.a]]){const k=kk(...a);if(fixed.has(k)){fix++;fixedCounts.set(k,(fixedCounts.get(k)||0)+1);}else{const n=P.get(k)||0;pair+=n;P.set(k,n+1);maxPair=Math.max(maxPair,n+1);hp+=hw.P[k]||0;pLast+=Number((last.P[k]||0)>0);histP+=hist.reduce((a,h)=>a+(h.P[k]||0),0);}for(const i of a){rs.set(i,0);ps.set(i,(ps.get(i)||0)+1);maxPlay=Math.max(maxPlay,ps.get(i));const mate=a.find(j=>j!==i);ownP+=Number(lp.get(i)===mate&&!fixed.has(k));lp.set(i,mate);ownO+=b.filter(j=>(lo.get(i)||[]).includes(j)).length;lo.set(i,b);}}
+ for(const i of m.a)for(const j of m.b){const k=kk(i,j),n=O.get(k)||0;opp+=n;O.set(k,n+1);maxOpp=Math.max(maxOpp,n+1);ho+=hw.O[k]||0;oLast+=Number((last.O[k]||0)>0);histO+=hist.reduce((a,h)=>a+(h.O[k]||0),0);}}}
+ let minUnique=Infinity;for(const i of ps.keys()){let u=0;for(const j of ps.keys())if(i!==j&&O.has(kk(i,j)))u++;minUnique=Math.min(minUnique,u);}return {pair,opp,odd,cross,ownP,ownO,hp,ho,fix,maxPlay,maxRest,minUnique,maxPair,maxOpp,pLast,oLast,histP,histO,fixedCounts};
+}
+function genBlocksOriginal(n){
+ const active=S.players.filter(p=>p.e&&p.on),known=active.every(p=>p.sex==='m'||p.sex==='f'),minor=Math.min(active.filter(p=>p.sex==='m').length,active.filter(p=>p.sex==='f').length);
+ if(!variant.block||S.mode!=='d'||S.considerGender===false||!known||minor<2||S.preference!=='base'){for(let i=0;i<n;i++)if(!genRound())break;return;}
+ const original=variant,hw=histMapsAdvanced(),cap=Math.min(S.courts*4,Math.floor(active.length/4)*4),x=(cap/4+active.length/6)/2,w=x<=1?0:x<=2?(x-1)*.1:x<=3?.1+(x-2)*.2:x<=6?.3+(x-3)/6:x<=8?.8+(x-6)*.1:1,E=(generationTarget||n)*cap/active.length,wo=Math.min(1,w*Math.sqrt(8/E)),z=Math.min(1,w/.05),wp=w**.1*z*z*(3-2*z);
+ const score=q=>q.opp+2*q.pair+3*q.odd+10*q.ownO+10*q.ownP+.5*wp*q.hp+.15*wo*q.ho-.5*q.minUnique;
+ try{for(let done=0;done<n;){const len=Math.min(original.block,n-done),start=S.rounds.length;let best=null,bm=null;for(let k=0;k<(original.blockTries||4);k++){
+ S.rounds.length=start;variant=k===0?original:{...original,iterations:original.blockIterations||20000,...(original.blockAlt?(k===1?{boostP:original.boostP*1.6,repeatP:original.repeatP*1.5}:k===2?{boostO:original.boostO*1.5,repeatO:original.repeatO*1.4,mixWeight:original.mixWeight*1.4}:{totalOdd:original.totalOdd*1.3,midOdd:original.midOdd*1.3,mixWeight:original.mixWeight*.6}):{})};
+ for(let j=0;j<len;j++)if(!genRound())break;if(S.rounds.length!==start+len)break;const q=blockMetrics(S.rounds,hw);
+ if(k===0||q.cross<=bm.cross&&q.fix>=bm.fix&&q.maxPlay<=bm.maxPlay&&q.maxRest<=bm.maxRest&&q.ownO<=bm.ownO&&q.ownP<=bm.ownP&&[...bm.fixedCounts].every(([f,v])=>(q.fixedCounts.get(f)||0)>=v)&&(!original.blockStrict||["pair","opp","odd","maxPair","maxOpp","pLast","oLast","histP","histO"].every(key=>q[key]<=bm[key])&&q.minUnique>=bm.minUnique)&&score(q)<score(bm)){best=S.rounds.slice(start);bm=q;}
+ if(k===0&&original.blockSkip&&q.opp===0&&q.pair===0&&q.cross===0&&q.odd===0&&q.ownP===0&&q.ownO===0)break;
+ }variant=original;S.rounds.length=start;if(!best)break;S.rounds.push(...best);done+=len;}}finally{variant=original;}
+}
+function genBlocksBeforeIntegration(n){
+ const original=variant,start=S.rounds.length;
+ genBlocksOriginal(n);
+ const active=S.players.filter(p=>p.e&&p.on);
+ if(!original.replay||S.mode!=='d'||S.considerGender===false||active.some(p=>p.sex!=='m'&&p.sex!=='f')||Math.min(active.filter(p=>p.sex==='m').length,active.filter(p=>p.sex==='f').length)<2||S.preference!=='base'||S.rounds.length!==start+n)return;
+ const plan=S.rounds.slice(),hw=histMapsAdvanced(),base=blockMetrics(plan,hw);
+ if(base.opp===0&&base.pair===0&&base.odd===0&&base.cross===0)return;
+ try{
+   opportunityPlan=plan;S.rounds.length=start;variant={...original,iterations:original.replayIterations||20000};
+   for(let i=0;i<n;i++)if(!genRound())break;
+   const q=blockMetrics(S.rounds,hw);
+   const sameFixed=[...base.fixedCounts].every(([k,v])=>q.fixedCounts.get(k)===v)&&q.fixedCounts.size===base.fixedCounts.size;
+   const okay=S.rounds.length===plan.length&&sameFixed&&q.cross<=base.cross&&q.maxPlay<=base.maxPlay&&q.maxRest<=base.maxRest;
+   const strict=okay&&q.minUnique>=base.minUnique&&['pair','opp','odd','ownP','ownO','maxPair','maxOpp','pLast','oLast','histP','histO'].every(k=>q[k]<=base[k]);
+   if(!okay||(original.replayStrict&&!strict))S.rounds=plan;
+ }finally{opportunityPlan=null;variant=original;}
+}
+// JS integration prototype. Preserve attendance, prefix, and registered pairs per round.
+function refineIntegrated(start){
+ const active=S.players.filter(p=>p.e&&p.on),end=S.rounds.length,N=active.length;
+ if(!variant.integratedRefine||S.mode!=='d'||S.considerGender===false||S.preference!=='base'||N<8||active.some(p=>!['m','f'].includes(p.sex))||end<=start)return;
+ const base=S.rounds.slice(),fixed=new Set(S.fixed.map(f=>kk(f.a,f.b))),hw=histMapsAdvanced();
+ const eligible=[];for(let i=start;i<end;i++)if(base[i].m.length&&base[i].m.every(m=>m.a.length===2&&m.b.length===2&&!m.planned))eligible.push(i);
+ if(!eligible.length)return;
+ const keys=['pair','opp','odd','cross','ownP','ownO','maxPair','maxOpp','pLast','oLast','histP','histO','hp','ho','maxPlay','maxRest','maxOppRun','opposite','negUnique'];
+ const sx=new Map([...Object.values(S.removedPlayers||{}),...S.players].map(p=>[p.id,p.sex]));
+ const metric=rows=>{const q=blockMetrics(rows,hw),last=new Map();let maxOppRun=0,opposite=0;
+  for(const r of rows){let a3=0,b3=0;for(const m of r.m){const ss=[...m.a,...m.b].map(i=>sx.get(i));if(ss.every(s=>s==='m'||s==='f')){const n=ss.filter(s=>s==='f').length;a3+=+(n===1);b3+=+(n===3);}for(const [a,b] of [[m.a,m.b],[m.b,m.a]])for(const i of a){const old=last.get(i),next=new Map();for(const j of b){const run=1+(old?.get(j)||0);next.set(j,run);maxOppRun=Math.max(maxOppRun,run);}last.set(i,next);}}opposite+=Math.min(a3,b3);}
+  return {...q,maxOppRun,opposite,negUnique:-q.minUnique};};
+ const bm=metric(base),vec=q=>keys.map(k=>q[k]),bv=vec(bm),eps=1e-8;
+ if(!bv.every(Number.isFinite)||bm.pair===0&&bm.opp===0&&bm.odd===0&&bm.cross===0)return;
+ const le=(a,b)=>a.every((v,i)=>v<=b[i]+eps),strict=(a,b)=>le(a,b)&&a.some((v,i)=>v<b[i]-eps);
+ const score=q=>2*q.pair+q.opp+5*q.odd+10*q.cross+10*(q.ownP+q.ownO)+.5*q.hp+.15*q.ho-.5*q.minUnique;
+ const sig=rows=>rows.slice(start).map(r=>r.m.flatMap(m=>[[m.a,m.b],[m.b,m.a]].flatMap(([a,b])=>a.map(x=>[x,a.find(y=>y!==x),...b.slice().sort((x,y)=>x-y)].join(':')))).sort().join(','));
+ const dist=(a,b)=>a.reduce((n,s,i)=>n+(s!==b[i]),0);
+ let best={rows:base,q:bm,v:bv,sig:sig(base)},archive=[best];
+ let seed=2166136261;for(const s of best.sig)for(let i=0;i<s.length;i++)seed=Math.imul(seed^s.charCodeAt(i),16777619)>>>0;
+ const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;},pick=n=>Math.floor(random()*n);
+ function insert(c){if(archive.some(a=>dist(a.sig,c.sig)===0||strict(a.v,c.v)))return;archive=archive.filter(a=>!strict(c.v,a.v));archive.push(c);
+  if(archive.length>12){let options=archive.filter(a=>a!==best),victim=options[0],d=Infinity;for(const a of options){let z=Math.min(...archive.filter(b=>b!==a).map(b=>dist(a.sig,b.sig)));if(z<d||(z===d&&score(a.q)>score(victim.q))){d=z;victim=a;}}archive=archive.filter(a=>a!==victim);}}
+ const pairKeys=r=>r.m.flatMap(m=>[m.a,m.b]).map(t=>kk(...t)).filter(k=>fixed.has(k)).sort().join(',');
+ function mutate(rows,t,arm){const r=rows[t],teams=r.m.flatMap(m=>[m.a.slice(),m.b.slice()]),len=teams.length,locked=teams.map(a=>fixed.has(kk(...a)));if(len<2)return null;
+  if(arm<2){let a=pick(len),b=pick(len);if(arm===1){const count=new Map();for(const rr of rows)for(const m of rr.m){for(const z of [m.a,m.b]){const k='p'+kk(...z);count.set(k,(count.get(k)||0)+1);}for(const x of m.a)for(const y of m.b){const k='o'+kk(x,y);count.set(k,(count.get(k)||0)+1);}}const burden=r.m.map(m=>m.a.flatMap(x=>m.b.map(y=>Math.max(0,(count.get('o'+kk(x,y))||0)-1))).reduce((x,y)=>x+y,0)+[m.a,m.b].filter(z=>!fixed.has(kk(...z))).reduce((x,z)=>x+2*Math.max(0,(count.get('p'+kk(...z))||0)-1),0));const peak=Math.max(...burden),choices=burden.map((v,i)=>v===peak?i:-1).filter(i=>i>=0);a=2*choices[pick(choices.length)]+pick(2);}
+   if(a===b)return null;if(locked[a]||locked[b]||random()<.45){[teams[a],teams[b]]=[teams[b],teams[a]];}else{const i=pick(2),j=pick(2);[teams[a][i],teams[b][j]]=[teams[b][j],teams[a][i]];}}
+  else {const a=pick(r.m.length),b=pick(r.m.length);if(a===b)return null;const slots=[2*a,2*a+1,2*b,2*b+1],keep=slots.filter(i=>locked[i]).map(i=>teams[i]),free=slots.filter(i=>!locked[i]).flatMap(i=>teams[i]);for(let i=free.length-1;i>0;i--){const j=pick(i+1);[free[i],free[j]]=[free[j],free[i]];}for(let i=0;i<free.length;i+=2)keep.push([free[i],free[i+1]]);for(let i=keep.length-1;i>0;i--){const j=pick(i+1);[keep[i],keep[j]]=[keep[j],keep[i]];}slots.forEach((v,i)=>teams[v]=keep[i]);}
+  const m=Array.from({length:r.m.length},(_,i)=>({a:teams[2*i],b:teams[2*i+1]})),nr={...r,m};if(pairKeys(nr)!==pairKeys(base[t]))return null;return nr;
+ }
+ const budget=Math.min(N>=30?240:N<=12?360:720,Math.max(60,Math.floor(8640/(end||1))));
+ for(let it=0;it<budget;it++){const arm=[0,1,2,1,2][Math.min(4,Math.floor(it*5/budget))],parent=it%4===0?best:archive[pick(archive.length)],rows=parent.rows.slice(),t=eligible[pick(eligible.length)],nr=mutate(rows,t,arm);if(!nr)continue;rows[t]=nr;
+  if(arm===2&&eligible.length>1&&random()<.25){const u=eligible[pick(eligible.length)];if(u!==t){const m=mutate(rows,u,0);if(m)rows[u]=m;}}
+  const q=metric(rows),v=vec(q);if(!v.every(Number.isFinite)||!le(v,bv))continue;
+  const c={rows,q,v,sig:sig(rows)};if(strict(v,best.v)||(strict(v,bv)&&score(q)<score(best.q)-eps))best=c;insert(c);
+ }
+ if(strict(best.v,bv)&&le(best.v,bv))S.rounds=best.rows;
+}
+
+// Format composition is a preference, subordinate to the quality of the actual
+// generated schedule. Keep the candidate6 baseline, then accept only non-worse
+// candidates on every protected metric. Never change a confirmed prefix.
+function genBlocksCandidate8(n){
+ const start=S.rounds.length,original=variant,active=S.players.filter(p=>p.e&&p.on),N=active.length,C=Math.min(Math.floor(S.courts),Math.floor(N/4));
+ const rules={2:[1,0,0,0,.60],3:[1,0,0,1,.50],4:[2,0,0,1,.625],5:[2,1,1,2,.50],6:[3,1,1,2,5/9],7:[3,1,1,2,4/7],8:[4,1,1,2,.625]};
+ const numM=active.filter(p=>p.sex==='m').length,numF=active.filter(p=>p.sex==='f').length,ids=new Set(active.map(p=>p.id)),rule=rules[C];
+ const enabled=original.formatPattern&&S.mode==='d'&&S.considerGender!==false&&S.preference==='base'&&rule&&numM+numF===N&&Math.min(numM,numF)>1&&!S.fixed.some(f=>ids.has(f.a)&&ids.has(f.b));
+ if(!enabled){genBlocksBeforeIntegration(n);refineIntegrated(start);return;}
+ const patterns=[];const [minMix,minMale,minFemale,minSame,share]=rule;
+ for(let x=0;x<=C;x++)for(let m=0;m<=C-x;m++){const f=C-x-m;if(2*x+4*m>numM||2*x+4*f>numF)continue;if(C===2?x===2||m===1&&f===1:x>=minMix&&m>=minMale&&f>=minFemale&&m+f>=minSame)patterns.push([x,m,f]);}
+ if(!patterns.length){genBlocksBeforeIntegration(n);refineIntegrated(start);return;}
+ const prefix=S.rounds.slice(),hw=histMapsAdvanced(),sx=new Map(S.players.map(p=>[p.id,p.sex]));
+ const kind=m=>{const a=m.a.map(i=>sx.get(i)),b=m.b.map(i=>sx.get(i));if(a.length!==2||b.length!==2||[...a,...b].some(s=>s!=='m'&&s!=='f'))return -1;const x=a.filter(s=>s==='f').length,y=b.filter(s=>s==='f').length;return x===y?(x===1?0:x===0?1:2):-1;};
+ const count=r=>{const v=[0,0,0];for(const m of r.m){const k=kind(m);if(k>=0)v[k]++;}return v;};
+ const missing=v=>Math.min(...patterns.map(p=>p.reduce((s,x,j)=>s+Math.max(0,x-v[j]),0)));
+ const mix=Math.min(share,2*Math.min(numM,numF)/N),target=[mix,numM/N-mix/2,numF/N-mix/2];
+ const deviation=(v,G)=>v.reduce((s,x,j)=>s+Math.abs(x-G*target[j]),0);
+ const format=rows=>{let good=0,miss=0,G=0;const v=[0,0,0];for(const r of rows.slice(start)){const c=count(r),d=missing(c);good+=+(d===0);miss+=d;G+=r.m.length;c.forEach((x,j)=>v[j]+=x);}return {good,miss,v,G,dev:deviation(v,G)};};
+ const better=(a,b)=>a.good>b.good||a.good===b.good&&(a.miss<b.miss||a.miss===b.miss&&a.dev<b.dev-1e-8);
+ const metric=rows=>{
+  const q=blockMetrics(rows,hw),last=new Map(),partner=new Map(),debt=new Map();let maxOppRun=0,maxPairRun=0,opposite=0;
+  for(const r of rows){let a3=0,b3=0;const all=r.m.flatMap(m=>[...m.a,...m.b]),rho=all.length/(all.length+r.rest.length||1);for(const id of all)debt.set(id,(debt.get(id)||0)+1-rho);for(const id of r.rest)debt.set(id,(debt.get(id)||0)-rho);
+   for(const m of r.m){const ss=[...m.a,...m.b].map(i=>sx.get(i));if(ss.length===4&&ss.every(s=>s==='m'||s==='f')){const k=ss.filter(s=>s==='f').length;a3+=+(k===1);b3+=+(k===3);}
+    for(const [a,b] of [[m.a,m.b],[m.b,m.a]])for(const id of a){const old=last.get(id),next=new Map();for(const j of b){const run=1+(old?.get(j)||0);next.set(j,run);maxOppRun=Math.max(maxOppRun,run);}last.set(id,next);if(a.length===2){const mate=a.find(j=>j!==id),prev=partner.get(id),run=prev?.mate===mate?prev.run+1:1;partner.set(id,{mate,run});maxPairRun=Math.max(maxPairRun,run);}}
+   }opposite+=Math.min(a3,b3);
+  }
+  return {...q,maxOppRun,maxPairRun,opposite,maxDebt:Math.max(0,...[...debt.values()].map(Math.abs)),negUnique:-q.minUnique};
+ };
+ const keys=['pair','opp','odd','cross','ownP','ownO','maxPair','maxOpp','pLast','oLast','histP','histO','hp','ho','maxPlay','maxRest','maxOppRun','maxPairRun','opposite','maxDebt','negUnique'];
+ const safe=(a,b)=>keys.every(k=>Number.isFinite(a[k])&&a[k]<=b[k]+1e-8);
+ let baseline,selected,bm,fm;
+ try{
+  variant={...original,formatPattern:false};genBlocksBeforeIntegration(n);refineIntegrated(start);
+  baseline=S.rounds.slice();selected=baseline;bm=metric(baseline);fm=format(baseline);
+  if(baseline.length!==start+n)return;
+  // A second independently searched candidate is bounded to normal-length sessions.
+  // For long sessions the guarded local reallocation below is cheaper.
+  if(n<=24&&fm.good<n){
+   S.rounds=prefix.slice();variant={...original,formatAdaptive:true,formatBudgetOpp:bm.opp};genBlocksBeforeIntegration(n);refineIntegrated(start);
+   if(S.rounds.length===baseline.length){const q=metric(S.rounds),f=format(S.rounds);if(safe(q,bm)&&better(f,fm)){selected=S.rounds.slice();bm=q;fm=f;}}
+  }
+ }finally{variant=original;if(selected)S.rounds=selected;}
+ // Local search: rearrange two courts, preserving the exact attendance of the
+ // chosen schedule, and test the actual full-session metrics before acceptance.
+ // Restrict effort to a fixed budget; no need to force the preferred mix.
+ const rows=S.rounds.slice(),P=new Map(),O=new Map();
+ const edges=m=>[[kk(...m.a),kk(...m.b)],m.a.flatMap(a=>m.b.map(b=>kk(a,b)))];
+ const add=(map,keys,d)=>{for(const k of keys)map.set(k,(map.get(k)||0)+d);};
+ for(const r of rows)for(const m of r.m){const [p,o]=edges(m);add(P,p,1);add(O,o,1);}
+ let checks=0,proposals=0,accepted=0;const limit=Math.min(50000,Math.max(12000,n*C*650)),fullLimit=Math.min(160,Math.max(48,n*6));
+ const partitions=[];
+ const build=(rem,ts)=>{if(!rem.length){for(const p of [[0,1,2,3],[0,2,1,3],[0,3,1,2]])partitions.push(p.map(i=>ts[i]));return;}for(let i=1;i<rem.length;i++)build(rem.filter((_,j)=>j!==0&&j!==i),[...ts,[rem[0],rem[i]]]);};build([0,1,2,3,4,5,6,7],[]);
+ for(let t=start;t<rows.length&&proposals<limit&&checks<fullLimit;t++){
+  let improved=0;
+  for(let i=0;i<C&&improved<2&&proposals<limit&&checks<fullLimit;i++)for(let j=i+1;j<C&&improved<2&&proposals<limit&&checks<fullLimit;j++){
+   const r=rows[t],a=r.m[i],b=r.m[j];if(!a||!b||a.planned||b.planned)continue;
+   // No change to an existing or registered fixed team (including inactive registrations).
+   const fixed=new Set(S.fixed.map(f=>kk(f.a,f.b)));if([a.a,a.b,b.a,b.b].some(z=>fixed.has(kk(...z))))continue;
+   const players=[...a.a,...a.b,...b.a,...b.b];if(players.length!==8||new Set(players).size!==8)continue;
+   const rc=count(r),oldMiss=missing(rc),oldKinds=[kind(a),kind(b)];
+   const [pa,oa]=edges(a),[pb,ob]=edges(b),oldP=[...pa,...pb],oldO=[...oa,...ob];
+   const removedP=oldP.reduce((s,k)=>s+(P.get(k)||0)-1,0),removedO=oldO.reduce((s,k)=>s+(O.get(k)||0)-1,0);
+   add(P,oldP,-1);add(O,oldO,-1);
+   let chosen=null;
+   try{for(const p of partitions){if(++proposals>limit||checks>=fullLimit)break;
+    const z=p.map(v=>v.map(k=>players[k])),m1={a:z[0],b:z[1]},m2={a:z[2],b:z[3]};if(z.some(v=>fixed.has(kk(...v))))continue;
+    const newKinds=[kind(m1),kind(m2)];if(newKinds.some(k=>k<0))continue;
+    const c=rc.slice();for(const k of oldKinds)if(k>=0)c[k]--;for(const k of newKinds)c[k]++;
+    const miss=missing(c),v=fm.v.map((x,k)=>x+c[k]-rc[k]),f={good:fm.good+ +(miss===0)- +(oldMiss===0),miss:fm.miss+miss-oldMiss,v,G:fm.G,dev:deviation(v,fm.G)};if(!better(f,fm))continue;
+    const [p1,o1]=edges(m1),[p2,o2]=edges(m2),np=[...p1,...p2],no=[...o1,...o2];if(np.reduce((s,k)=>s+(P.get(k)||0),0)>removedP||no.reduce((s,k)=>s+(O.get(k)||0),0)>removedO)continue;
+    const m=r.m.slice();m[i]=m1;m[j]=m2;const trial={...r,m};rows[t]=trial;checks++;const q=metric(rows);rows[t]=r;
+    if(safe(q,bm)){chosen={trial,q,f,np,no};break;}
+   }}finally{if(!chosen){add(P,oldP,1);add(O,oldO,1);}}
+   if(chosen){rows[t]=chosen.trial;bm=chosen.q;fm=chosen.f;add(P,chosen.np,1);add(O,chosen.no,1);accepted++;improved++;}
+  }
+ }
+ S.rounds=rows;
+}
+
+
+// Experimental four-player grouping. No changes to attendance or persisted schema.
+function optimizeCourtGroups(rows,players,start,weights,seed=12345,hw={P:{},O:{}},historyScale=0){
+ const ids=players.map(p=>p.id),idx=new Map(ids.map((id,i)=>[id,i])),sex=players.map(p=>p.sex),N=ids.length,K=N*N;
+ const P=new Float64Array(K),O=new Float64Array(K),H1=new Float64Array(K),H2=new Float64Array(K),lastC=Array.from({length:N},()=>new Set()),lastP=lastC.map(()=>new Set()),lastO=lastC.map(()=>new Set());
+ const key=(a,b)=>a<b?a+'_'+b:b+'_'+a;
+ const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
+ const update=r=>{for(const m of r.m){const g=[...m.a,...m.b].map(id=>idx.get(id));if(g.length!==4||g.some(i=>i===undefined))continue;for(let i=0;i<4;i++){const a=g[i],mate=g[i^1],op=g.slice(i<2?2:0,i<2?4:2);P[a*N+mate]++;for(const b of op)O[a*N+b]++;lastC[a]=new Set(g.filter(b=>b!==a));lastP[a]=new Set([mate]);lastO[a]=new Set(op);}}};
+ for(let a=0;a<N;a++)for(let b=0;b<N;b++){H1[a*N+b]=historyScale*(hw.P[key(ids[a],ids[b])]||0);H2[a*N+b]=historyScale*(hw.O[key(ids[a],ids[b])]||0);}
+ const out=rows.slice();for(let t=0;t<start;t++)update(rows[t]);
+ const pairings=[[0,1,2,3],[0,2,1,3],[0,3,1,2]],edge=(ar,rec,arH,a,b,r)=>{const k=a*N+b,n=ar[k];return n+.05*n*n+arH[k]+r*(Number(rec[a].has(b))+Number(rec[b].has(a)))/2};
+ const formatRules={2:[1,0,0,0],3:[1,0,0,1],4:[2,0,0,1],5:[2,1,1,2],6:[3,1,1,2],7:[3,1,1,2],8:[4,1,1,2]};
+ for(let t=start;t<rows.length;t++){
+  const r=rows[t],C=r.m.length,initial=r.m.map(m=>[...m.a,...m.b].map(id=>idx.get(id)));if(initial.some(g=>g.length!==4||g.some(i=>i===undefined)||g.some(i=>!['m','f'].includes(sex[i])))){update(r);continue;}
+  const p=new Float64Array(K),o=new Float64Array(K),c=new Float64Array(K);for(let a=0;a<N;a++)for(let b=a+1;b<N;b++){const k=a*N+b,n=P[k]+O[k];p[k]=p[b*N+a]=edge(P,lastP,H1,a,b,2);o[k]=o[b*N+a]=edge(O,lastO,H2,a,b,1.5);c[k]=c[b*N+a]=n+.05*n*n+H1[k]+H2[k]+1.2*(Number(lastC[a].has(b))+Number(lastC[b].has(a)))/2;}
+  const split=(g,wp,wo)=>{let best=Infinity,chosen=null;for(const q of pairings){const [a,b,d,e]=q.map(i=>g[i]);if(sex[a]===sex[b]&&sex[d]===sex[e]&&sex[a]!==sex[d])continue;const v=wp*(p[a*N+b]+p[d*N+e])/2+wo*(o[a*N+d]+o[a*N+e]+o[b*N+d]+o[b*N+e])/4;if(v<best-1e-10){best=v;chosen=[a,b,d,e];}}return {cost:best,g:chosen};};
+  const evaluate=g=>{let v=0;for(let a=0;a<4;a++)for(let b=a+1;b<4;b++)v+=c[g[a]*N+g[b]];const f=g.filter(i=>sex[i]==='f').length;const q=split(g,weights[1],weights[2]);return {v:weights[0]*v/6+q.cost+10000*(f%2),f};};
+  // Format is a weak tie-breaker, not a constraint.
+  const rule=formatRules[C];const fmt=es=>{if(!rule)return 0;const x=es.filter(e=>e.f===2).length,m=es.filter(e=>e.f===0).length,f=es.filter(e=>e.f===4).length;return .04*(Math.max(0,rule[0]-x)+Math.max(0,rule[1]-m)+Math.max(0,rule[2]-f)+Math.max(0,rule[3]-m-f));};
+  let bestG=initial.map(g=>g.slice()),best=Infinity;
+  // Annealing only moves players between groups, never between attendance/rest.
+  for(let restart=0;restart<2;restart++){
+   let gs=(restart?bestG:initial).map(g=>g.slice()),es=gs.map(evaluate),cur=es.reduce((s,e)=>s+e.v,0)+fmt(es);
+   if(cur<best){best=cur;bestG=gs.map(g=>g.slice());}
+   if(C<2)break;
+   for(let it=0;it<1400;it++){
+    const i=Math.floor(rnd()*C),j=(i+1+Math.floor(rnd()*(C-1)))%C,a=Math.floor(rnd()*4),b=Math.floor(rnd()*4),oldI=es[i],oldJ=es[j],oldFmt=fmt(es);
+    [gs[i][a],gs[j][b]]=[gs[j][b],gs[i][a]];es[i]=evaluate(gs[i]);es[j]=evaluate(gs[j]);
+    const next=cur-oldI.v-oldJ.v+es[i].v+es[j].v+fmt(es)-oldFmt,temp=(restart?.35:.8)*Math.max(0,1-it/1200);
+    if(next<=cur+1e-10||(temp>0&&rnd()<Math.exp((cur-next)/temp))){cur=next;if(cur<best-1e-9){best=cur;bestG=gs.map(g=>g.slice());}}
+    else{[gs[i][a],gs[j][b]]=[gs[j][b],gs[i][a]];es[i]=oldI;es[j]=oldJ;}
+   }
+  }
+  // Stage two: choose one of three partitions within each final quartet.
+  const m=bestG.map(g=>{const q=split(g,.6,.4).g;return {a:q.slice(0,2).map(i=>ids[i]),b:q.slice(2).map(i=>ids[i])};});
+  out[t]={...r,m};update(out[t]);
+ }
+ return out;
+}
+// Coordinate descent on pair assignments, preserving every quartet and attendance.
+function rebalanceCourtRoles(rows,start=0,wp=1,wo=1,rec=6,sex={},hw={P:{},O:{}},history=0,fixed=[]){
+ const key=(a,b)=>a<b?a+'_'+b:b+'_'+a,P=new Map(),O=new Map(),nodes=[],last=new Map();
+ const registered=new Set(fixed.map(f=>key(f.a,f.b))),signature=z=>z.p.filter(k=>registered.has(k)).sort().join(",");
+ const get=(map,k)=>map.get(k)||0,add=(map,k,d)=>map.set(k,get(map,k)+d),out=rows.map((r,t)=>t<start?r:{...r,m:r.m.map(m=>({...m,a:m.a.slice(),b:m.b.slice()}))});
+ for(let t=0;t<out.length;t++)for(let j=0;j<out[t].m.length;j++){const m=out[t].m[j],g=[...m.a,...m.b];if(g.length!==4)return rows;const node={t,j,g,prev:new Map(),next:new Map(),p:[],o:[]};nodes.push(node);for(const a of g){if(last.has(a)){node.prev.set(a,last.get(a));last.get(a).next.set(a,node);}last.set(a,node);}const setup=(q)=>{const [a,b,c,d]=q;return {p:[key(a,b),key(c,d)],o:[key(a,c),key(a,d),key(b,c),key(b,d)]};};Object.assign(node,setup(g));node.opts=[[0,1,2,3],[0,2,1,3],[0,3,1,2]].map(q=>{const z=q.map(i=>g[i]);return {g:z,...setup(z)};});for(const k of node.p)add(P,k,1);for(const k of node.o)add(O,k,1);}
+ // For a pair edge a,b, count previous/next playing opportunity independently for each participant.
+ const near=(node,ks,kind)=>{let z=0;for(const k of ks){const [a,b]=k.split('_').map(Number);for(const x of [a,b])for(const side of [node.prev,node.next])if(side.get(x)?.[kind].includes(k))z+=.5;}return z;};
+ for(let pass=0;pass<10;pass++){let changed=0;const order=pass%2?nodes.slice().reverse():nodes;for(const node of order){if(node.t<start)continue;const current=out[node.t].m[node.j];const allowed=node.opts;
+  for(const k of node.p)add(P,k,-1);for(const k of node.o)add(O,k,-1);
+  const score=z=>wp*z.p.reduce((s,k)=>s+get(P,k)+history*(hw.P[k]||0),0)+wo*z.o.reduce((s,k)=>s+get(O,k)+history*(hw.O[k]||0),0)+rec*(near(node,z.p,'p')+near(node,z.o,'o'));
+  let best={g:[...current.a,...current.b],p:node.p,o:node.o},v=score(best);for(const z of allowed){if(signature(z)!==signature({p:node.p}))continue;if(genderCross(z.g,sex)&&!genderCross([...current.a,...current.b],sex))continue;const n=score(z);if(n<v-1e-8){v=n;best=z;}}
+  if(best.p!==node.p)changed++;node.p=best.p;node.o=best.o;for(const k of node.p)add(P,k,1);for(const k of node.o)add(O,k,1);out[node.t].m[node.j]={...current,a:best.g.slice(0,2),b:best.g.slice(2)};
+ }if(!changed)break;}
+ return out;
+}
+
+// Full-session local search, preserving each round's attendance and minimum odd-court count.
+function refineCourtSchedule(rows,players,start=0,opt={},hw={P:{},O:{}}){
+ const ids=players.map(p=>p.id),ix=new Map(ids.map((id,i)=>[id,i])),sex=players.map(p=>p.sex),N=ids.length,K=N*N,T=rows.length;
+ const w=opt.w||[1,1.4,2],rec=opt.rec||[4,9,8],history=opt.history??1,limit=opt.steps||Math.min(140000,rows.length*5000),P=new Float64Array(K),O=new Float64Array(K),C=new Float64Array(K),hp=new Float64Array(K),ho=new Float64Array(K),mat=new Uint8Array(T*K),prev=new Int32Array(T*N).fill(-1),next=new Int32Array(T*N).fill(-1),last=new Int32Array(N).fill(-1);
+ let seed=opt.seed??72345;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
+ const gs=rows.map(r=>r.m.map(m=>[...m.a,...m.b].map(id=>ix.get(id))));if(gs.some(r=>r.some(g=>g.length!==4||g.some(a=>a===undefined||!['m','f'].includes(sex[a])))))return rows;
+ const key=(a,b)=>a<b?a*N+b:b*N+a, sk=(a,b)=>ids[a]<ids[b]?ids[a]+'_'+ids[b]:ids[b]+'_'+ids[a];
+ for(let a=0;a<N;a++)for(let b=a+1;b<N;b++){let k=key(a,b);hp[k]=history*(hw.P[sk(a,b)]||0);ho[k]=history*(hw.O[sk(a,b)]||0);}
+ for(let t=0;t<T;t++)for(const g of gs[t])for(const a of g){prev[t*N+a]=last[a];if(last[a]>=0)next[last[a]*N+a]=t;last[a]=t;}
+ const es=g=>{let z=[];for(let i=0;i<4;i++)for(let j=i+1;j<4;j++)z.push([g[i],g[j],(i<2)===(j<2)?1:2]);return z;};
+ const change=(t,z,d)=>{for(const [a,b,role] of z){const k=key(a,b);C[k]+=d;(role===1?P:O)[k]+=d;mat[t*K+k]=d===1?role:0;}};
+ for(let t=0;t<T;t++)for(const g of gs[t])change(t,es(g),1);
+ const cost=(t,z)=>{let v=0;for(const [a,b,role] of z){const k=key(a,b);v+=w[0]*(C[k]+hp[k]+ho[k])+(role===1?w[1]*(P[k]+hp[k]):w[2]*(O[k]+ho[k]));for(const x of [a,b])for(const at of [prev[t*N+x],next[t*N+x]])if(at>=0){const r=mat[at*K+k];if(r)v+=.5*(rec[0]+(r===role?rec[role]:0));}}return v;};
+ const fem=g=>g.reduce((s,a)=>s+ +(sex[a]==='f'),0),valid=g=>!(sex[g[0]]===sex[g[1]]&&sex[g[2]]===sex[g[3]]&&sex[g[0]]!==sex[g[2]]),parts=[[0,1,2,3],[0,2,1,3],[0,3,1,2]];
+ const format=r=>{let m=0,f=0,x=0;for(const g of r){const n=fem(g);m+=+(n===0);f+=+(n===4);x+=+(n===2);}const q={2:[0,0,0,0],3:[1,0,0,1],4:[2,0,0,1],5:[2,1,1,2],6:[3,1,1,2],7:[3,1,1,2],8:[4,1,1,2]}[r.length];return q?(.12*(Math.max(0,q[0]-x)+Math.max(0,q[1]-m)+Math.max(0,q[2]-f)+Math.max(0,q[3]-m-f))):0;};
+ let delta=0,best=0,bestG=gs.map(r=>r.map(g=>g.slice()));
+ for(let it=0;it<limit&&T>start;it++){
+  const t=start+Math.floor(rnd()*(T-start)),r=gs[t],L=r.length;if(!L)continue;const i=Math.floor(rnd()*L),j=L>1&&rnd()<.8?(i+1+Math.floor(rnd()*(L-1)))%L:i;
+  const a=r[i],b=r[j],ga=a.slice(),gb=b.slice(),oldOdd=(fem(a)%2)+(i===j?0:fem(b)%2),oldFmt=format(r);
+  if(i!==j){let x=Math.floor(rnd()*4),y=Math.floor(rnd()*4);[ga[x],gb[y]]=[gb[y],ga[x]];if((fem(ga)%2)+(fem(gb)%2)>oldOdd)continue;}
+  const za=es(a),zb=i===j?[]:es(b);change(t,za,-1);change(t,zb,-1);const oldCost=cost(t,za)+cost(t,zb)+oldFmt;
+  let bestLocal=Infinity,na=null,nb=null,nza,nzb;
+  for(const pa of parts){const aa=pa.map(x=>ga[x]);if(!valid(aa))continue;const ea=es(aa),ca=cost(t,ea);for(const pb of (i===j?[parts[0]]:parts)){const bb=pb.map(x=>gb[x]);if(i!==j&&!valid(bb))continue;const eb=i===j?[]:es(bb);let v=ca+cost(t,eb);r[i]=aa;if(i!==j)r[j]=bb;v+=format(r);if(v<bestLocal){bestLocal=v;na=aa;nb=bb;nza=ea;nzb=eb;}}}
+  r[i]=a;r[j]=b;const d=bestLocal-oldCost+10000*((fem(ga)%2)+(i===j?0:fem(gb)%2)-oldOdd),temp=(opt.temp??2)*Math.max(0,1-it/(limit*.8));
+  if(na&&(d<=1e-9||temp>0&&rnd()<Math.exp(-d/temp))){r[i]=na;if(i!==j)r[j]=nb;change(t,nza,1);change(t,nzb,1);delta+=d;if(delta<best-1e-8){best=delta;bestG=gs.map(r=>r.map(g=>g.slice()));}}
+  else{change(t,za,1);change(t,zb,1);}
+ }
+ return rows.map((r,t)=>t<start?r:{...r,m:bestG[t].map((g,j)=>({...r.m[j],a:g.slice(0,2).map(i=>ids[i]),b:g.slice(2).map(i=>ids[i])}))});
+}
+
+function refineFixedCourtSchedule(rows,players,start=0,opt={},hw={P:{},O:{}}){
+ const ids=players.map(p=>p.id),ix=new Map(ids.map((id,i)=>[id,i])),sex=players.map(p=>p.sex),N=ids.length,K=N*N,T=rows.length;
+ const w=opt.w||[1,1.4,2],rec=opt.rec||[4,9,8],history=opt.history??1,limit=opt.steps||Math.min(140000,rows.length*5000),P=new Float64Array(K),O=new Float64Array(K),C=new Float64Array(K),hp=new Float64Array(K),ho=new Float64Array(K),mat=new Uint8Array(T*K),prev=new Int32Array(T*N).fill(-1),next=new Int32Array(T*N).fill(-1),last=new Int32Array(N).fill(-1);
+ let seed=opt.seed??72345;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
+ const gs=rows.map(r=>r.m.map(m=>[...m.a,...m.b].map(id=>ix.get(id))));if(gs.some(r=>r.some(g=>g.length!==4||g.some(a=>a===undefined))))return rows;
+ const key=(a,b)=>a<b?a*N+b:b*N+a, sk=(a,b)=>ids[a]<ids[b]?ids[a]+'_'+ids[b]:ids[b]+'_'+ids[a];
+ for(let a=0;a<N;a++)for(let b=a+1;b<N;b++){let k=key(a,b);hp[k]=history*(hw.P[sk(a,b)]||0);ho[k]=history*(hw.O[sk(a,b)]||0);}
+ const playedBefore=new Int32Array(T*N),playedCount=new Int32Array(N),earlyC=new Float64Array(K);for(let a=0;a<N;a++)for(let b=a+1;b<N;b++)earlyC[key(a,b)]=opt.earlyC?.[sk(a,b)]||0;
+ for(let t=0;t<T;t++)for(const g of gs[t])for(const a of g){playedBefore[t*N+a]=playedCount[a]++;prev[t*N+a]=last[a];if(last[a]>=0)next[last[a]*N+a]=t;last[a]=t;}
+ const es=g=>{let z=[];for(let i=0;i<4;i++)for(let j=i+1;j<4;j++)z.push([g[i],g[j],(i<2)===(j<2)?1:2]);return z;};
+ const change=(t,z,d)=>{for(const [a,b,role] of z){const k=key(a,b);C[k]+=d;(role===1?P:O)[k]+=d;mat[t*K+k]=d===1?role:0;}};
+ for(let t=0;t<T;t++)for(const g of gs[t])change(t,es(g),1);
+ const cost=(t,z)=>{let v=0;for(const [a,b,role] of z){const k=key(a,b);v+=w[0]*(C[k]+hp[k]+ho[k]+earlyC[k]*earlyHistoryFactor(playedBefore[t*N+a],playedBefore[t*N+b]))+(role===1?w[1]*(P[k]+hp[k]):w[2]*(O[k]+ho[k]));for(const x of [a,b])for(const at of [prev[t*N+x],next[t*N+x]])if(at>=0){const r=mat[at*K+k];if(r)v+=.5*(rec[0]+(r===role?rec[role]:0));}}return v;};
+ const fem=g=>g.reduce((s,a)=>s+ +(sex[a]==='f'),0),valid=g=>!genderCross(g,sex),parts=[[0,1,2,3],[0,2,1,3],[0,3,1,2]];
+ const registered=new Set((opt.fixed||[]).filter(f=>ix.has(f.a)&&ix.has(f.b)).map(f=>key(ix.get(f.a),ix.get(f.b))));
+ const locks=g=>[key(g[0],g[1]),key(g[2],g[3])].filter(k=>registered.has(k));
+ const cross=g=>Number(!valid(g));
+ const odd=g=>genderOdd(g,sex);
+ const uncovered=g=>odd(g)&&!locks(g).length?1:0;
+ const gender=g=>[odd(g),uncovered(g)];
+ const sumGender=(a,b)=>gender(a).map((x,k)=>x+(b?gender(b)[k]:0));
+ const compare=(a,b)=>{for(let i=0;i<a.length;i++)if(a[i]!==b[i])return a[i]-b[i];return 0;};
+ const signature=(a,b)=>[...locks(a),...(b?locks(b):[])].sort((x,y)=>x-y).join(',');
+ const format=r=>courtFormatCost(r,sex,opt.preference||'base',opt.formatWeight??6);
+ let delta=0,best=0,bestGender=[0,0],currentGender=[0,0],bestG=gs.map(r=>r.map(g=>g.slice()));
+ for(const row of gs)for(const g of row)gender(g).forEach((x,k)=>currentGender[k]+=x);bestGender=currentGender.slice();const initialGender=currentGender.slice();
+ for(let it=0;it<limit&&T>start;it++){
+  const t=start+Math.floor(rnd()*(T-start)),r=gs[t],L=r.length;if(!L)continue;const i=Math.floor(rnd()*L),j=L>1&&rnd()<.85?(i+1+Math.floor(rnd()*(L-1)))%L:i;
+  const a=r[i],b=r[j],ga=a.slice(),gb=b.slice(),oldGender=sumGender(a,i===j?null:b),oldLock=signature(a,i===j?null:b),oldFmt=format(r);
+  if(i!==j){const x=Math.floor(rnd()*4),y=Math.floor(rnd()*4);if(rnd()<.4){const xx=x&2,yy=y&2;[ga[xx],gb[yy]]=[gb[yy],ga[xx]];[ga[xx+1],gb[yy+1]]=[gb[yy+1],ga[xx+1]];}else{[ga[x],gb[y]]=[gb[y],ga[x]];}}
+  const za=es(a),zb=i===j?[]:es(b);change(t,za,-1);change(t,zb,-1);const oldCost=cost(t,za)+cost(t,zb)+oldFmt;
+  let bestLocal=Infinity,bg=null,na=null,nb=null,nza,nzb;
+  for(const pa of parts){const aa=pa.map(x=>ga[x]);const ea=es(aa),ca=cost(t,ea);for(const pb of (i===j?[parts[0]]:parts)){const bb=pb.map(x=>gb[x]);const other=i===j?null:bb;if(signature(aa,other)!==oldLock)continue;const ng=sumGender(aa,other);if(cross(aa)+(other?cross(other):0)>cross(a)+(i===j?0:cross(b))||compare(ng,oldGender)>0)continue;const eb=i===j?[]:es(bb);let v=ca+cost(t,eb);r[i]=aa;if(i!==j)r[j]=bb;v+=format(r);if(!bg||compare(ng,bg)<0||compare(ng,bg)===0&&v<bestLocal){bg=ng;bestLocal=v;na=aa;nb=bb;nza=ea;nzb=eb;}}}
+  r[i]=a;r[j]=b;const d=bestLocal-oldCost,temp=(opt.temp??2)*Math.max(0,1-it/(limit*.8));
+  if(na&&(compare(bg,oldGender)<0||d<=1e-9)){r[i]=na;if(i!==j)r[j]=nb;change(t,nza,1);change(t,nzb,1);delta+=d;currentGender=currentGender.map((x,k)=>x+bg[k]-oldGender[k]);if(compare(currentGender,bestGender)<0||compare(currentGender,bestGender)===0&&delta<best-1e-8){best=delta;bestGender=currentGender.slice();bestG=gs.map(r=>r.map(g=>g.slice()));}}
+  else{change(t,za,1);change(t,zb,1);}
+ }
+ if(compare(bestGender,initialGender)>0||compare(bestGender,initialGender)===0&&best>=-1e-8)return rows;
+ return rows.map((r,t)=>t<start?r:{...r,m:bestG[t].map((g,j)=>({...r.m[j],a:g.slice(0,2).map(i=>ids[i]),b:g.slice(2).map(i=>ids[i])}))});
+}
+
+// Shared same-court history, with the same decay for both roles.
+// Capped history in units of current-session encounters. Storage is unchanged.
+function historyDecay21(day,reference=S.sessionDay||localDay()){
+ const d=dayOrdinal(reference)-dayOrdinal(day);return Number.isFinite(d)&&d>=0?Math.max(0,1-d/21):0;
+}
+function courtHistoryMaps(){
+ const h=S.hist||[],seen={},P={},O={},C={},weights=[.8,.6,.4];
+ for(let i=h.length-1;i>=0;i--){const s=h[i],rank={},play={};for(const id of new Set(s.part||[])){rank[id]=seen[id]||0;seen[id]=rank[id]+1;}const dw=historyDecay21(s.d);if(!dw)continue;
+ for(const [k,n] of Object.entries(s.O||{})){const [a,b]=k.split('_');play[a]=(play[a]||0)+n/2;play[b]=(play[b]||0)+n/2;}
+ for(const [source,target] of [[s.P||{},P],[s.O||{},O]])for(const [k,n] of Object.entries(source)){const [a,b]=k.split('_'),r=Math.max(rank[a]??99,rank[b]??99);if(r>=3||!(n>0))continue;const scale=Math.min(1,8/Math.max(8,((play[a]||0)+(play[b]||0))/2)),v=n*weights[r]*dw*scale;target[k]=(target[k]||0)+v;C[k]=(C[k]||0)+v;}}
+ for(const k in P)P[k]=Math.min(.6,P[k]);for(const k in O)O[k]=Math.min(.3,O[k]);for(const k in C)C[k]=Math.min(.2,C[k]);return {P,O,C};
+}
+// The earlier of the two expiry points applies: zero once either player has played five times.
+function earlyHistoryFactor(a,b){return Math.max(0,1-Math.max(a,b)/5);}
+// Exact gender-composition lower bound for a round, preserving its already formed registered pairs.
+// Unit types: M, F, MM, MF, FF. Templates are ordered two-team compositions.
+function knownSex(s){return s==='m'||s==='f';}
+function genderCross(z,sex){return knownSex(sex[z[0]])&&knownSex(sex[z[2]])&&sex[z[0]]===sex[z[1]]&&sex[z[2]]===sex[z[3]]&&sex[z[0]]!==sex[z[2]];}
+function genderOdd(z,sex){return z.every(id=>knownSex(sex[id]))?z.filter(id=>sex[id]==='f').length%2:0;}
+function sexType(s){return s==='m'?0:s==='f'?1:5;}
+function pairType(a,b){const x=Math.min(a,b),y=Math.max(a,b);return y===5?(x===5?8:x===0?6:7):(2+x+y);}
+function genderTemplates(){
+ const teams=[],out=[];const add=(t,g)=>{const v=Array(9).fill(0);for(const x of t)v[x]++;teams.push({v,t,g});};
+ add([0,0],[0,0]);add([0,1],[0,1]);add([1,1],[1,1]);add([2],[0,0]);add([3],[0,1]);add([4],[1,1]);
+ add([0,5],[0,5]);add([1,5],[1,5]);add([5,5],[5,5]);add([6],[0,5]);add([7],[1,5]);add([8],[5,5]);
+ for(let i=0;i<teams.length;i++)for(let j=i;j<teams.length;j++){const a=teams[i],b=teams[j],v=a.v.map((x,k)=>x+b.v[k]),g=[...a.g,...b.g],f=g.filter(x=>x===1).length,odd=+(!g.includes(5)&&f%2===1),cross=+(g[0]!==5&&g[2]!==5&&g[0]===g[1]&&g[2]===g[3]&&g[0]!==g[2]),uncovered=+(odd&&a.t.length!==1&&b.t.length!==1);out.push({v,teams:[a.t,b.t],score:10000*cross+100*odd+uncovered});}return out;
+}
+const genderTemplateList=genderTemplates();
+function exactGenderBound(counts){const initial=Array.from({length:9},(_,i)=>counts[i]||0),templates=genderTemplateList.filter(p=>p.v.every((x,i)=>x<=initial[i])),memo=new Map();function dp(c){c=Array.from({length:9},(_,i)=>c[i]||0);const k=c.join(',');if(memo.has(k))return memo.get(k);if(!c.some(Boolean))return 0;const anchor=c.findIndex(x=>x>0);let v=Infinity;for(const p of templates){if(!p.v[anchor]||p.v.some((x,i)=>x>c[i]))continue;v=Math.min(v,p.score+dp(c.map((x,i)=>x-p.v[i])));}memo.set(k,v);return v;}return {value:dp(initial),dp,templates};}
+function roundGenderInfo(r,sex,registered){const units=Array.from({length:9},()=>[]);let score=0;const locked=new Set();for(const m of r.m){let fx=0;for(const z of [m.a,m.b]){const k=kk(...z);if(registered.has(k)){locked.add(k);units[pairType(sexType(sex[z[0]]),sexType(sex[z[1]]))].push(z.slice());fx++;}else for(const id of z)units[sexType(sex[id])].push([id]);}const g=[...m.a,...m.b],odd=genderOdd(g,sex);score+=10000*+genderCross(g,sex)+100*odd+ +(odd&&!fx);}return {units,score,locked};}
+// Soft preference: does not override gender feasibility, attendance or fixed pairs.
+function courtFormatCost(gs,sex,pref,weight,baseWeight=.12){let m=0,f=0,x=0,known=0;for(const g of gs){if(!g.every(id=>knownSex(sex[id])))continue;known++;const n=g.filter(id=>sex[id]==='f').length;x+=+(n===2);m+=+(n===0);f+=+(n===4);}if(pref==='same')return weight*x;if(pref==='mix')return weight*(m+f);const q={2:[0,0,0,0],3:[1,0,0,1],4:[2,0,0,1],5:[2,1,1,2],6:[3,1,1,2],7:[3,1,1,2],8:[4,1,1,2]}[gs.length];return q&&known===gs.length?baseWeight*(Math.max(0,q[0]-x)+Math.max(0,q[1]-m)+Math.max(0,q[2]-f)+Math.max(0,q[3]-m-f)):0;}
+// Repair only if the current round has a worse gender objective than the template bound.
+// Never alter attendance or the exact set of already realized registered pairs.
+function exactGenderRepair(rows,players,start,fixed=[]){
+ const sex=Object.fromEntries(players.map(p=>[p.id,p.sex])),registered=new Set(fixed.map(f=>kk(f.a,f.b))),out=rows.slice();let seed=173921;
+ const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};const P={},O={},C={};
+ const visit=(m,fn)=>{const g=[...m.a,...m.b];for(let i=0;i<4;i++)for(let j=i+1;j<4;j++)fn(kk(g[i],g[j]),(i<2)===(j<2));};const update=(m,d)=>visit(m,(k,p)=>{C[k]=(C[k]||0)+d;const x=p?P:O;x[k]=(x[k]||0)+d;});for(const r of rows)for(const m of r.m)update(m,1);
+ for(let t=start;t<rows.length;t++){const r=out[t];if(r.m.some(m=>m.a.length!==2||m.b.length!==2))continue;
+  const info=roundGenderInfo(r,sex,registered),counts=info.units.map(x=>x.length),bound=exactGenderBound(counts);if(info.score<=bound.value||!Number.isFinite(bound.value))continue;
+  for(const m of r.m)update(m,-1);let best=null,bestValue=Infinity;
+  const value=m=>{let s=0;visit(m,(k,p)=>s+=(C[k]||0)+ (p?3*(P[k]||0):5*(O[k]||0)));return s;};
+  for(let attempt=0;attempt<96;attempt++){
+   let rem=counts.slice(),pools=info.units.map(u=>u.slice()),trial=[],valid=true;while(rem.some(Boolean)){
+    const anchor=rem.findIndex(x=>x>0),opts=bound.templates.filter(p=>p.v[anchor]&&p.v.every((x,i)=>x<=rem[i])&&p.score+bound.dp(rem.map((x,i)=>x-p.v[i]))===bound.dp(rem));if(!opts.length){valid=false;break;}const tpl=opts[Math.floor(rnd()*opts.length)];let chosen=null,low=Infinity;
+    // Sample within the optimal gender template, minimizing actual session repetition.
+    for(let k=0;k<12;k++){const tmp=pools.map(u=>u.slice());const teams=tpl.teams.map(z=>z.flatMap(i=>tmp[i].splice(Math.floor(rnd()*tmp[i].length),1)[0]));if(teams.some(z=>registered.has(kk(...z))&&!info.locked.has(kk(...z))))continue;const m={a:teams[0],b:teams[1]},v=value(m)+rnd()*.1;if(v<low){low=v;chosen={m,tmp};}}if(!chosen){valid=false;break;}trial.push(chosen.m);pools=chosen.tmp;rem=rem.map((x,i)=>x-tpl.v[i]);}
+   if(!valid)continue;const q=roundGenderInfo({m:trial},sex,registered);if(q.score!==bound.value||q.locked.size!==info.locked.size||[...info.locked].some(k=>!q.locked.has(k)))continue;const v=trial.reduce((s,m)=>s+value(m),0);if(v<bestValue){bestValue=v;best=trial;}}
+  if(best)out[t]={...r,m:best.map((m,j)=>({...r.m[j],...m}))};for(const m of out[t].m)update(m,1);
+ }
+ return out;
+}
+
+// Construct courts directly from attendance and realized fixed pairs. Past sessions
+// are deliberately not an input. DP on unit types enforces the minimum gender score.
+function constructJointGroups(rows,players,start,fixed=[],opt={}){
+ const sex=Object.fromEntries(players.map(p=>[p.id,p.sex])),registered=new Set(fixed.map(f=>kk(f.a,f.b))),out=rows.slice();
+ let seed=opt.seed??174321;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+ const P=new Map(),O=new Map(),C=new Map(),last=new Map(),lastP=new Map(),lastO=new Map(),played=new Map();
+ const get=(m,k)=>m.get(k)||0,add=(m,k)=>m.set(k,get(m,k)+1);
+ const edges=m=>{const g=[...m.a,...m.b],z=[];for(let i=0;i<4;i++)for(let j=i+1;j<4;j++)z.push([g[i],g[j],(i<2)===(j<2)]);return z;};
+ const update=r=>{for(const m of r.m){const g=[...m.a,...m.b];for(const [a,b,p] of edges(m)){const k=kk(a,b);add(C,k);add(p?P:O,k);}for(let i=0;i<4;i++){played.set(g[i],get(played,g[i])+1);last.set(g[i],new Set(g.filter(x=>x!==g[i])));lastP.set(g[i],new Set([g[i^1]]));lastO.set(g[i],new Set(g.slice(i<2?2:0,i<2?4:2)));}}};
+ for(let t=0;t<start;t++)update(rows[t]);
+ const fmt=ms=>courtFormatCost(ms.map(m=>[...m.a,...m.b]),sex,opt.preference||'base',opt.formatWeight??6,.15);
+ for(let t=start;t<rows.length;t++){
+  const r=rows[t],info=roundGenderInfo(r,sex,registered),counts=info.units.map(x=>x.length),bound=exactGenderBound(counts);if(!Number.isFinite(bound.value)){update(r);continue;}
+  const near=(map,a,b)=>(+(map.get(a)?.has(b)||false)+ +(map.get(b)?.has(a)||false))/2;
+  // Marginal increase in current-session repetition and consecutive encounters.
+  const val=m=>edges(m).reduce((v,[a,b,p])=>{const k=kk(a,b);return v+3*(get(C,k)+(opt.earlyC?.[k]||0)*earlyHistoryFactor(get(played,a),get(played,b)))+ (p?2.4*get(P,k):2.7*get(O,k))+8*near(last,a,b)+5*near(p?lastP:lastO,a,b);},0);
+  let best=null,bestCost=Infinity;
+  const consider=ms=>{const q=roundGenderInfo({m:ms},sex,registered);if(q.score!==bound.value||q.locked.size!==info.locked.size||[...info.locked].some(k=>!q.locked.has(k)))return;const v=ms.reduce((s,m)=>s+val(m),0)+fmt(ms);if(v<bestCost){best=ms;bestCost=v;}};
+  consider(r.m); // keep already valid candidate available as a fallback
+  for(let attempt=0;attempt<(opt.attempts??36);attempt++){
+   let rem=counts.slice(),pools=info.units.map(u=>u.slice()),trial=[];
+   while(rem.some(Boolean)){
+    const opts=bound.templates.filter(p=>p.v.every((x,i)=>x<=rem[i])&&p.score+bound.dp(rem.map((x,i)=>x-p.v[i]))===bound.dp(rem));
+    let chosen=null,low=Infinity;
+    for(let k=0;k<20&&opts.length;k++){
+     const tpl=opts[Math.floor(rnd()*opts.length)],tmp=pools.map(u=>u.slice()),teams=tpl.teams.map(z=>z.flatMap(i=>tmp[i].splice(Math.floor(rnd()*tmp[i].length),1)[0]));
+     if(teams.some(z=>registered.has(kk(...z))&&!info.locked.has(kk(...z))))continue;
+     const m={a:teams[0],b:teams[1]},v=val(m)+rnd()*.3;
+     if(v<low){low=v;chosen={m,tmp,tpl};}
+    }
+    if(!chosen)break;trial.push(chosen.m);pools=chosen.tmp;rem=rem.map((x,i)=>x-chosen.tpl.v[i]);
+   }
+   if(!rem.some(Boolean))consider(trial);
+  }
+  if(best)out[t]={...r,m:best.map((m,j)=>({...r.m[j],a:m.a.slice(),b:m.b.slice()}))};else{ // Rare fallback, retain the existing exact repair search.
+   out[t]=exactGenderRepair([r],players,0,fixed)[0];
+  }
+  update(out[t]);
+ }
+ return out;
+}
+
+// Optimize team orientations over fixed quartets. All attendance, quartet membership,
+// registered pairs and gender composition are invariants. Use incremental counts.
+// Optimize team orientations over fixed quartets. All attendance, quartet membership,
+// registered pairs and gender composition are invariants. Use incremental counts.
+function optimizeRoleCompound(rows,start,sex,hw,fixed,opts={}){
+ const ids=[...new Set(rows.flatMap(r=>r.m.flatMap(m=>[...m.a,...m.b])))],ix=new Map(ids.map((x,i)=>[x,i])),N=ids.length,K=N*N;
+ if(N<4||!rows.length)return rows;
+ const key=(a,b)=>a<b?a*N+b:b*N+a, str=(a,b)=>kk(ids[a],ids[b]),reg=new Set(fixed.map(f=>kk(f.a,f.b))),nodes=[],last=new Map(),links=[];
+ const parts=[[0,1,2,3],[0,2,1,3],[0,3,1,2]],P=new Int32Array(K),O=new Int32Array(K),hp=new Float64Array(K),ho=new Float64Array(K);
+ for(let a=0;a<N;a++)for(let b=a+1;b<N;b++){hp[key(a,b)]=hw.P[str(a,b)]||0;ho[key(a,b)]=hw.O[str(a,b)]||0;}
+ for(let t=0;t<rows.length;t++)for(let j=0;j<rows[t].m.length;j++){
+  const m=rows[t].m[j],g=[...m.a,...m.b];if(g.length!==4)return rows;
+  const sig=z=>[kk(z[0],z[1]),kk(z[2],z[3])].filter(k=>reg.has(k)).sort().join(',');const lock=sig(g);
+  const choices=parts.map(p=>p.map(i=>g[i])).filter(z=>sig(z)===lock&&(!genderCross(z,sex)||genderCross(g,sex)&&z.every((id,i)=>id===g[i])||t<start&&z.every((id,i)=>id===g[i]))).map(z=>{const a=z.map(id=>ix.get(id));return {g:z,p:[key(a[0],a[1]),key(a[2],a[3])],o:[key(a[0],a[2]),key(a[0],a[3]),key(a[1],a[2]),key(a[1],a[3])]};});
+  if(!choices.length||choices[0].g.some((x,i)=>x!==g[i]))return rows;
+  const n={t,j,choices,edges:[],i:nodes.length};nodes.push(n);
+  for(const a of g){if(last.has(a)){const old=last.get(a);const common=old.choices[0].g.filter(b=>b!==a&&g.includes(b)).map(b=>key(ix.get(a),ix.get(b)));if(common.length){const e={a:old.i,b:n.i,keys:common};old.edges.push(e);n.edges.push(e);links.push(e);}}last.set(a,n);}
+ }
+ const movable=nodes.filter(n=>n.t>=start&&n.choices.length>1);if(!movable.length)return rows;
+ const state=new Int8Array(nodes.length),s0=state.slice();
+ const add=(z,d)=>{for(const k of z.p)P[k]+=d;for(const k of z.o)O[k]+=d;};for(const n of nodes)add(n.choices[0],1);
+ const rc=e=>{const a=nodes[e.a].choices[state[e.a]],b=nodes[e.b].choices[state[e.b]];let p=0,o=0;for(const k of e.keys){p+=+(a.p.includes(k)&&b.p.includes(k));o+=+(a.o.includes(k)&&b.o.includes(k));}return [p*.5,o*.5];};
+ const stats=()=>{let p=0,o=0,hp0=0,ho0=0,cp=0,co=0;for(let k=0;k<K;k++){p+=P[k]*(P[k]-1)/2;o+=O[k]*(O[k]-1)/2;hp0+=P[k]*hp[k];ho0+=O[k]*ho[k];}for(const e of links){const [a,b]=rc(e);cp+=a;co+=b;}return [p,o,cp,co,hp0,ho0];};
+ const baseline=stats();let best=baseline,bestState=s0.slice();
+ // Retain actual role/recency counts independently of the scalar search objective.
+ const merit=v=>v[0]+v[1]*1.6+12*(v[2]+v[3])+(v[4]+1.6*v[5]);
+ const accept=v=>v.every((x,i)=>x<=baseline[i]+1e-8)&&merit(v)<merit(best)-1e-8;
+ let seed=opts.seed??93721;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+ const reset=()=>{P.fill(0);O.fill(0);state.set(s0);for(const n of nodes)add(n.choices[0],1);};
+ // Multi-court exchanges: choose nodes with a shared unordered relationship,
+ // even if they are in different rounds. Evaluate the complete move atomically.
+ const byKey=Array.from({length:K},()=>[]);
+ for(const n of movable)for(const k of [...n.choices[0].p,...n.choices[0].o])byKey[k].push(n);
+ const neighbors=new Map(movable.map(n=>[n.i,[...new Set([...n.choices[0].p,...n.choices[0].o].flatMap(k=>byKey[k]))].filter(m=>m!==n)]));
+ const weights=opts.weights||[[1,2.2,12,12,.5],[1,3,15,15,.5],[2,1.6,15,15,.5]];
+ for(const w of weights){reset(); // Start subsequent searches at best admissible solution.
+  for(const n of movable)if(bestState[n.i]){add(n.choices[0],-1);state[n.i]=bestState[n.i];add(n.choices[state[n.i]],1);}
+  const budget=Math.min(24000,Math.max(1600,movable.length*100));
+  for(let it=0;it<budget;it++){
+   const n=movable[Math.floor(rnd()*movable.length)],group=[n],ns=neighbors.get(n.i);
+   if(ns.length&&rnd()<.80){group.push(ns[Math.floor(rnd()*ns.length)]);if(rnd()<.20){const more=neighbors.get(group[1].i).filter(m=>!group.includes(m));if(more.length)group.push(more[Math.floor(rnd()*more.length)]);}}
+   const old=group.map(m=>state[m.i]),q=group.map((m,i)=>(old[i]+1+Math.floor(rnd()*(m.choices.length-1)))%m.choices.length),edges=new Set(group.flatMap(m=>m.edges));
+   const edgeScore=()=>{let v=0;for(const e of edges){const [p,o]=rc(e);v+=w[2]*p+w[3]*o;}return v;};
+   const costAdd=(z,d)=>{let v=0;for(const k of z.p){if(d<0)P[k]--;v+=w[0]*(P[k]+hp[k]);if(d>0)P[k]++;}for(const k of z.o){if(d<0)O[k]--;v+=w[1]*(O[k]+ho[k]);if(d>0)O[k]++;}return v;};
+   let d=-edgeScore();for(let j=0;j<group.length;j++)d-=costAdd(group[j].choices[old[j]],-1);
+   for(let j=0;j<group.length;j++){const m=group[j];state[m.i]=q[j];d+=costAdd(m.choices[q[j]],1);}d+=edgeScore();
+   const temp=1.8*Math.max(0,1-it/(budget*.75));
+   if(d>0&&!(temp>0&&rnd()<Math.exp(-d/temp))){for(let j=0;j<group.length;j++)add(group[j].choices[q[j]],-1);for(let j=0;j<group.length;j++){state[group[j].i]=old[j];add(group[j].choices[old[j]],1);}}
+   if(it%Math.max(1,Math.floor(movable.length/2))===0||it===budget-1){const v=stats();if(accept(v)){best=v;bestState=state.slice();}}
+  }
+ }
+ const out=rows.map((r,t)=>t<start?r:{...r,m:r.m.slice()});for(const n of nodes)if(n.t>=start&&bestState[n.i]){const z=n.choices[bestState[n.i]].g;out[n.t].m[n.j]={...out[n.t].m[n.j],a:z.slice(0,2),b:z.slice(2)};}return out;
+}
+
+function optimizeRolePortfolio(rows,start,sex,hw,fixed,opts={}){
+ const ids=[...new Set(rows.flatMap(r=>r.m.flatMap(m=>[...m.a,...m.b])))],ix=new Map(ids.map((x,i)=>[x,i])),N=ids.length,K=N*N;
+ if(N<4||!rows.length)return rows;
+ const key=(a,b)=>a<b?a*N+b:b*N+a, str=(a,b)=>kk(ids[a],ids[b]),reg=new Set(fixed.map(f=>kk(f.a,f.b))),nodes=[],last=new Map(),links=[];
+ const parts=[[0,1,2,3],[0,2,1,3],[0,3,1,2]],P=new Int32Array(K),O=new Int32Array(K),hp=new Float64Array(K),ho=new Float64Array(K);
+ for(let a=0;a<N;a++)for(let b=a+1;b<N;b++){hp[key(a,b)]=hw.P[str(a,b)]||0;ho[key(a,b)]=hw.O[str(a,b)]||0;}
+ for(let t=0;t<rows.length;t++)for(let j=0;j<rows[t].m.length;j++){
+  const m=rows[t].m[j],g=[...m.a,...m.b];if(g.length!==4)return rows;
+  const sig=z=>[kk(z[0],z[1]),kk(z[2],z[3])].filter(k=>reg.has(k)).sort().join(',');const lock=sig(g);
+  const choices=parts.map(p=>p.map(i=>g[i])).filter(z=>sig(z)===lock&&(!genderCross(z,sex)||genderCross(g,sex)&&z.every((id,i)=>id===g[i])||t<start&&z.every((id,i)=>id===g[i]))).map(z=>{const a=z.map(id=>ix.get(id));return {g:z,p:[key(a[0],a[1]),key(a[2],a[3])],o:[key(a[0],a[2]),key(a[0],a[3]),key(a[1],a[2]),key(a[1],a[3])]};});
+  if(!choices.length||choices[0].g.some((x,i)=>x!==g[i]))return rows;
+  const n={t,j,choices,edges:[],i:nodes.length};nodes.push(n);
+  for(const a of g){if(last.has(a)){const old=last.get(a);const common=old.choices[0].g.filter(b=>b!==a&&g.includes(b)).map(b=>key(ix.get(a),ix.get(b)));if(common.length){const e={a:old.i,b:n.i,keys:common};old.edges.push(e);n.edges.push(e);links.push(e);}}last.set(a,n);}
+ }
+ const movable=nodes.filter(n=>n.t>=start&&n.choices.length>1);if(!movable.length)return rows;
+ const state=new Int8Array(nodes.length),s0=state.slice();
+ const add=(z,d)=>{for(const k of z.p)P[k]+=d;for(const k of z.o)O[k]+=d;};for(const n of nodes)add(n.choices[0],1);
+ const rc=e=>{const a=nodes[e.a].choices[state[e.a]],b=nodes[e.b].choices[state[e.b]];let p=0,o=0;for(const k of e.keys){p+=+(a.p.includes(k)&&b.p.includes(k));o+=+(a.o.includes(k)&&b.o.includes(k));}return [p*.5,o*.5];};
+ const stats=()=>{let p=0,o=0,hp0=0,ho0=0,cp=0,co=0;for(let k=0;k<K;k++){p+=P[k]*(P[k]-1)/2;o+=O[k]*(O[k]-1)/2;hp0+=P[k]*hp[k];ho0+=O[k]*ho[k];}for(const e of links){const [a,b]=rc(e);cp+=a;co+=b;}return [p,o,cp,co,hp0,ho0];};
+ const baseline=stats();let best=baseline,bestState=s0.slice();
+ // Retain actual role/recency counts independently of the scalar search objective.
+ const merit=v=>v[0]+v[1]*1.6+12*(v[2]+v[3])+(v[4]+1.6*v[5]);
+ const accept=v=>v.slice(0,4).every((x,i)=>x<=baseline[i]+1e-8)&&merit(v)<merit(best)-1e-8;
+ let seed=opts.seed??93721;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+ const reset=()=>{P.fill(0);O.fill(0);state.set(s0);for(const n of nodes)add(n.choices[0],1);};
+ const weights=opts.weights||[[1,1.6,12,12,.5],[1,3,12,12,.5],[2,1.6,12,12,.5],[1,2.2,20,20,.5]];
+ for(const w of weights){reset();const budget=Math.min(30000,Math.max(1800,movable.length*100));
+  for(let it=0;it<budget;it++){
+   const n=movable[Math.floor(rnd()*movable.length)],old=state[n.i],q=(old+1+Math.floor(rnd()*(n.choices.length-1)))%n.choices.length,a=n.choices[old],b=n.choices[q];
+   const local=z=>{let v=0;for(const k of z.p)v+=w[0]*(P[k]+hp[k]);for(const k of z.o)v+=w[1]*(O[k]+ho[k]);for(const e of n.edges){const [p,o]=rc(e);v+=w[2]*p+w[3]*o;}return v;};
+   add(a,-1);const before=local(a);state[n.i]=q;const d=local(b)-before,temp=2.5*Math.max(0,1-it/(budget*.75));
+   if(d<=0||temp>0&&rnd()<Math.exp(-d/temp)){add(b,1);}else{state[n.i]=old;add(a,1);}
+   if(it%Math.max(1,movable.length)===0||it===budget-1){const v=stats();if(accept(v)){best=v;bestState=state.slice();}}
+  }
+ }
+ const out=rows.map((r,t)=>t<start?r:{...r,m:r.m.slice()});for(const n of nodes)if(n.t>=start&&bestState[n.i]){const z=n.choices[bestState[n.i]].g;out[n.t].m[n.j]={...out[n.t].m[n.j],a:z.slice(0,2),b:z.slice(2)};}return out;
+}
+
+function genBlocks(n){
+ const start=S.rounds.length,initialActive=S.players.filter(p=>p.e&&p.on),prefixIds=new Set(S.rounds.flatMap(r=>r.m.flatMap(m=>[...m.a,...m.b]))),allIds=new Set([...prefixIds,...initialActive.map(p=>p.id)]),pool=[...S.players.filter(p=>allIds.has(p.id)),...Array.from(allIds).filter(id=>!S.players.some(p=>p.id===id)).map(id=>({id,sex:'u'}))].map(p=>({...p,sex:S.considerGender===false?'u':knownSex(p.sex)?p.sex:'u'}));
+ const splitHistory=S.mode==='d'&&!S.rounds.some(r=>r.m.some(m=>m.a.length!==2||m.b.length!==2));
+ const oldHist=S.hist;if(splitHistory)S.hist=[];try{genBlocksCandidate8(n);}finally{S.hist=oldHist;}
+ if(!splitHistory||S.rounds.length!==start+n)return;
+ S.rounds=S.rounds.map((r,t)=>t<start?r:{...r,m:r.m.map(({planned,...m})=>m)});
+ const active=S.players.filter(p=>p.e&&p.on),hw=courtHistoryMaps(),sex=Object.fromEntries(pool.map(p=>[p.id,p.sex])),preference=S.considerGender===false?'base':S.preference;
+ if(Math.min(S.courts,Math.floor(active.length/4))<=2)hw.C={};
+ const rows=constructJointGroups(S.rounds,pool,start,S.fixed,{earlyC:hw.C,preference});
+ const opt={earlyC:hw.C,fixed:S.fixed,w:[3,2.4,2.7],rec:[8,7,7],steps:Math.min(120000,n*4500),history:0,preference};
+ const grouped=refineFixedCourtSchedule(rows,pool,start,opt,hw);
+ S.rounds=rebalanceCourtRoles(grouped,start,1,1.6,12,sex,hw,1,S.fixed);
+ S.rounds=optimizeRolePortfolio(S.rounds,start,sex,hw,S.fixed);
+ S.rounds=optimizeRoleCompound(S.rounds,start,sex,hw,S.fixed);
+}
+
+let generationTarget=0;
+function canGenerate(){return S.players.filter(p=>p.e&&p.on).length>=(S.mode==='d'?4:2);}
+function plannedTotal(){return S.rounds.length+(S.remainingRounds||0);}
+// UI only: show progress before the synchronous generator runs, and reject repeated taps.
+let generationBusy=false;
+function runGeneration(action){
+  if(generationBusy)return;
+  generationBusy=true;
+  const panels=['#app','#modal','#cfm'].map($), prior=panels.map(p=>p.inert);
+  panels.forEach(p=>p.inert=true);
+  const overlay=document.createElement('div');overlay.id='generationOverlay';overlay.className='ov';overlay.style.cssText='z-index:100;align-items:center;';
+  overlay.innerHTML='<div class="pop" style="border-radius:16px;width:calc(100% - 32px);max-width:420px;text-align:center" role="status" aria-live="polite">対戦表を作成中…</div>';
+  document.body.appendChild(overlay);
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    const snapshot=JSON.stringify(S);
+    try{action();}catch(error){S=JSON.parse(snapshot);sel=null;save();render();msg('対戦表を作成できませんでした。変更前の状態に戻しました。');console.error(error);}
+    finally{setTimeout(()=>{overlay.remove();panels.forEach((p,i)=>p.inert=prior[i]);generationBusy=false;},300);}
+  }));
+}
+function navigateRound(i){if(generationBusy)return;if(i>S.cur&&(S.pend!=null||swDirty()||i>=S.rounds.length&&S.remainingRounds))runGeneration(()=>goR(i));else goR(i);}
+function resumeRemaining(){if(!S.remainingRounds)return;if(!canGenerate())return msg('参加者が足りません');runGeneration(()=>{flushSw();after(S.pend??S.rounds.length);save();render();});}
 function gen(n){
-  n=Math.max(1,Math.min(100,+n||1));S.bn=n;
+  if(S.remainingRounds)return msg('残りの予定ラウンドを先に再生成してください');
+  if(!canGenerate())return msg('参加者が足りません');
+  n=Math.max(1,Math.min(100,Math.floor(+n)||1));S.bn=n;
   const first=!S.rounds.length;
   if(first)stampSession();
-  for(let i=0;i<n;i++)if(!genRound())break;
+  generationTarget=S.rounds.length+n;try{genBlocks(n); }finally{generationTarget=0;}
   if(first&&!S.rounds.length)clearSessionDate();
   S.cur=Math.max(0,Math.min(S.cur,S.rounds.length-1));sel=null;save();render();
 }
 function after(k=S.cur+1){
-  const T=S.rounds.length;
+  const T=plannedTotal();k=Math.max(0,Math.min(S.rounds.length,k));
   if(S.pend!=null&&k<=S.pend)S.pend=null;
   if(S.sw&&k<=S.sw.r+1)S.sw=null;
   if(T<=k)return;
   S.rounds.length=k;
-  for(let i=k;i<T;i++)if(!genRound())break;
+  S.remainingRounds=T-k;
+  if(canGenerate()){
+    generationTarget=T;try{genBlocks(T-k);}finally{generationTarget=0;S.remainingRounds=Math.max(0,T-S.rounds.length);}
+  }
   sel=null;
 }
 function mark(){if(S.rounds.length>S.cur+1)S.pend=Math.min(S.pend==null?1e9:S.pend,S.cur+1)}
-function goR(i){if(i>S.cur){flushSw();if(S.pend!=null)after(S.pend)}S.cur=Math.max(0,Math.min(S.rounds.length-1,i));sel=null;save();render()}
+function goR(i){if(i>S.cur){flushSw();if(S.pend!=null)after(S.pend);else if(i>=S.rounds.length&&S.remainingRounds&&canGenerate())after(S.rounds.length)}S.cur=Math.max(0,Math.min(S.rounds.length-1,i));sel=null;save();render()}
 function redo(){flushSw();after();save();render()}
 function pick(r,m,s,i){
   const live=id=>S.players.some(p=>p.id===id);
@@ -556,7 +1450,7 @@ function pick(r,m,s,i){
       const A=arr(r,sel.m,sel.s),B=arr(r,m,s);
       if(S.sw&&S.sw.r!=r)flushSw();
       if(!S.sw)S.sw={r,sig:sigOf(S.rounds[r])};
-      const x=A[sel.i];A[sel.i]=B[i];B[i]=x;save();
+      const x=A[sel.i];A[sel.i]=B[i];B[i]=x;for(const j of [m,sel.m])if(j>=0)delete S.rounds[r].m[j].planned;save();
     }
     sel=null;
   }else sel={r,m,s,i};
@@ -695,19 +1589,24 @@ function addSpot(){
 }
 function openAdd(){
   q='';rosterOpen=false;
-  $('#modal').innerHTML=`<div class="ov" onclick="if(event.target==this)closeAdd()"><div class="pop"><div class="row"><b style="font-size:1.2em">参加者を追加</b><button class="pri" onclick="closeAdd()">閉じる</button></div>
-  <input id="qs" placeholder="名簿から名前で検索" oninput="q=this.value;renderML()"><div id="mlist"></div><hr>
+  $('#modal').innerHTML=`<div class="ov" onclick="if(event.target==this)closeAdd()"><div class="pop add-pop"><div class="row"><b style="font-size:1.2em">参加者を追加</b><button class="pri" onclick="closeAdd()">閉じる</button></div>
+  <input id="qs" placeholder="名簿から名前で検索" oninput="q=this.value;renderML(true)"><div class="add-roster-summary" id="addRosterSummary" role="status" aria-live="polite" aria-atomic="true"></div><div id="addRosterScroll" class="add-roster-scroll"><div id="mlist"></div><hr>
   <b>スポット参加（名簿にない人）</b><div class="row"><input id="sn" placeholder="名前" style="flex:1" onkeydown="if(event.key=='Enter')addSpot()"><button class="pri" onclick="addSpot()">追加</button></div>
-  <label>性別 ${sexSelect("ssx")}</label><label><input type="checkbox" id="sr"> 名簿に登録する</label></div></div>`;
+  <label>性別 ${sexSelect("ssx")}</label><label><input type="checkbox" id="sr"> 名簿に登録する</label></div></div></div>`;
   renderML();
 }
 function closeAdd(){$('#modal').innerHTML='';render()}
-function renderML(){
-  const el=$('#mlist');if(!el)return;
+function renderML(resetScroll=false){
+  const el=$('#mlist'),scroll=$('#addRosterScroll');if(!el)return;
+  const scrollTop=resetScroll?0:(scroll?.scrollTop||0);
   const k=norm(q),ps=sortedRoster(),m=ps.filter(p=>hit(p,k)),show=k||rosterOpen;
-  el.innerHTML=show
-    ?`<div class="row"><b>名簿 ${m.length}人</b><button class="sm" onclick="entAll()">表示中を全員エントリー</button></div>`+(m.map(p=>`<div class="pl"><label><input type="checkbox" ${p.e?'checked':''} onchange="setE(${p.id},this.checked)"> ${esc(p.n)}</label></div>`).join('')||'<span class="mu">該当なし。下のスポット参加で追加できます</span>')+(k?'':`<button class="sm" onclick="rosterOpen=false;renderML()">名簿をたたむ</button>`)
-    :`<button onclick="rosterOpen=true;renderML()">名簿を全員表示（${ps.length}人）▼</button>`;
+  const checked=ps.filter(p=>p.e),male=checked.filter(p=>p.sex==='m').length,female=checked.filter(p=>p.sex==='f').length,unknown=checked.length-male-female;
+  const summary=`<b>チェック済み ${checked.length}人</b> <span class="mu">（名簿全体）</span><div class="entry-sex-count" aria-label="チェック済みの性別内訳"><span>男性 ${male}人</span><span>／</span><span>女性 ${female}人</span><span>／</span><span>未設定 ${unknown}人</span></div>`;
+  const summaryEl=$('#addRosterSummary');if(summaryEl)summaryEl.innerHTML=summary;
+  el.innerHTML=(show
+    ?`<div class="row"><b>名簿 ${m.length}人</b><button class="sm" onclick="entAll()">表示中を全員エントリー</button></div>`+(m.map(p=>`<div class="pl"><label class="add-roster-person"><input type="checkbox" ${p.e?'checked':''} onchange="setE(${p.id},this.checked)"><span class="add-roster-name">${esc(p.n)}</span><span class="mu">${sexLabel(p.sex)}</span></label></div>`).join('')||'<span class="mu">該当なし。下のスポット参加で追加できます</span>')+(k?'':`<button class="sm" onclick="rosterOpen=false;renderML(true)">名簿をたたむ</button>`)
+    :`<button onclick="rosterOpen=true;renderML(true)">名簿を全員表示（${ps.length}人）▼</button>`);
+  if(scroll)scroll.scrollTop=scrollTop;
 }
 function renderPL(){
   const el=$('#plist');if(!el)return;
@@ -746,12 +1645,12 @@ function addF(){
   if(S.fixed.some(f=>(f.a==a&&f.b==b)||(f.a==b&&f.b==a)))return msg('そのペアは、すでに登録されています');
   S.fixed.push({a,b});mark();save();render();
 }
-function resetR(){ask('対戦表を削除します。よろしいですか？',()=>{S.rounds=[];clearSessionDate();S.removedPlayers={};S.cur=0;S.pend=null;S.sw=null;sel=null;save();render()},'削除する')}
+function resetR(){ask('対戦表を削除します。よろしいですか？',()=>{S.rounds=[];S.remainingRounds=0;clearSessionDate();S.removedPlayers={};S.cur=0;S.pend=null;S.sw=null;sel=null;save();render()},'削除する')}
 function newSession(){
   recordSession();
   S.players=S.players.filter(p=>!p.g);
   S.players.forEach(p=>{p.e=false;p.on=true});
-  S.fixed=[];S.rounds=[];clearSessionDate();S.removedPlayers={};rosterSelected.clear();S.cur=0;S.pend=null;S.sw=null;S.preference="base";S.considerGender=true;sel=null;tab=1;save();render();
+  S.fixed=[];S.rounds=[];S.remainingRounds=0;clearSessionDate();S.removedPlayers={};rosterSelected.clear();S.cur=0;S.pend=null;S.sw=null;S.preference="base";S.considerGender=true;sel=null;tab=1;save();render();
 }
 
 function render(){
@@ -769,12 +1668,13 @@ function render(){
     <fieldset class="draw-preference" ${disabled?'disabled':''}><legend><b>試合形式の希望（任意）</b></legend><label><input id="prefSame" type="checkbox" ${S.preference==='same'?'checked':''} onchange="setPreference('same',this.checked)"> 男ダブ・女ダブ多め</label><label><input id="prefMix" type="checkbox" ${S.preference==='mix'?'checked':''} onchange="setPreference('mix',this.checked)"> ミックスダブルス多め</label><span class="mu">どちらか一方のみ選択できます。両方OFFで標準。希望する形式を増やすための設定で、他の形式を禁止するものではありません。人数や男女比によって効果は異なります。</span></fieldset>${!genderOn?'<span class="mu">男女比を考慮しないため、試合形式の希望は選択できません。</span>':S.mode!=='d'?'<span class="mu">シングルスでは利用できません。</span>':!entryCount?'<span class="mu">参加者をエントリーしてから選択できます。</span>':unknown.length?'<span class="mu">性別未設定の参加者がいます。全員の性別設定が必要です。</span>':activeCount<4?'<span class="mu">参加中の人数が4人以上になった時点で反映されます。</span>':''}`;
   };
   const v0=()=>{
-    const T=S.rounds.length,r=S.rounds[S.cur],c=S.players.filter(p=>p.e&&p.on).length,more=S.cur<T-1,E=sortP(S.players.filter(p=>p.e));
+    const T=S.rounds.length,r=S.rounds[S.cur],c=S.players.filter(p=>p.e&&p.on).length,more=S.cur<T-1,E=sortP(S.players.filter(p=>p.e)),remaining=S.remainingRounds||0,next=more||remaining&&canGenerate();
     return (T
-      ?`<div class="card pg"><button onclick="goR(${S.cur-1})"${S.cur?'':' disabled'}>◀ 前</button><span><b style="font-size:1.3em">第${S.cur+1}戦</b> <span class="mu">/ 全${T}戦・参加中${c}人</span></span><button onclick="goR(${S.cur+1})"${more?'':' disabled'}>次 ▶</button></div>`+(more&&(S.pend!=null||swDirty())?`<div class="mu" style="margin:-4px 0 8px;text-align:center">変更があります。「次 ▶」を押すと、次の戦から反映されます</div>`:'')+grid(r)+(r.relaxed?.length?`<div class="card mu">プレー回数の公平性またはコート確保のため、今回は一部の固定ペア（${r.relaxed.map(p=>p.map(n).join(' &amp; ')).join('、')}）を一時的に解除しました。登録内容は変更していません。</div>`:'')+(r.rest.length?`<div class="card rest"><span class="mu">休憩</span>${r.rest.map((x,i)=>chip(S.cur,-1,'a',i,x)).join('')}</div>`:'')
+      ?`<div class="card pg"><button onclick="navigateRound(${S.cur-1})"${S.cur?'':' disabled'}>◀ 前</button><span><b style="font-size:1.3em">第${S.cur+1}戦</b> <span class="mu">/ 全${plannedTotal()}戦・参加中${c}人</span></span><button onclick="navigateRound(${S.cur+1})"${next?'':' disabled'}>次 ▶</button></div>`+(more&&(S.pend!=null||swDirty())?`<div class="mu" style="margin:-4px 0 8px;text-align:center">変更があります。「次 ▶」を押すと、次の戦から反映されます</div>`:'')+grid(r)+(r.relaxed?.length?`<div class="card mu">プレー回数の公平性またはコート確保のため、今回は一部の固定ペア（${r.relaxed.map(p=>p.map(n).join(' &amp; ')).join('、')}）を一時的に解除しました。登録内容は変更していません。</div>`:'')+(r.rest.length?`<div class="card rest"><span class="mu">休憩</span>${sortP(r.rest.map((id,i)=>({id,n:pm.get(id)?.n??'?',i}))).map(({id,i})=>chip(S.cur,-1,'a',i,id)).join('')}</div>`:'')
       :`<div class="card"><b>対戦表がありません</b><span class="mu">下の「作成する対戦数」を決めて「一括作成」を押してください（参加中${c}人）</span></div>`)+
-    `<div class="card"><b>対戦表を作る</b>${drawOptions()}<hr><div class="row"><label>作成する対戦数 <input type="number" id="bn" min="1" max="100" style="width:4em" value="${S.bn}"></label><button class="pri" onclick="gen($('#bn').value)">${T?'さらに追加':'一括作成'}</button></div><span class="mu">入れ替えたい人の名前をそれぞれタップしてください（コート間・休憩との入れ替えも可）</span></div>`+
-    (T?`<div class="card">${more?`<button onclick="redo()">第${S.cur+2}戦以降を作り直す</button>`:''}<details ${dopen?'open':''} ontoggle="dopen=this.open"><summary>離脱・復帰の切り替え${more?`（「次 ▶」を押すと、次の戦から反映されます）`:''}</summary>${E.map(p=>`<div class="pl${p.on?'':' off'}"><label><input type="checkbox" ${p.on?'checked':''} onchange="tog(${p.id})"> ${esc(p.n)}</label></div>`).join('')}</details></div>`:'')+(T?`<div class="card"><button onclick="resetR()">対戦表を削除</button></div>`:'');
+    (remaining?`<div class="card" role="status"><b>残り${remaining}ラウンドの作成を保留中</b><span class="mu">${canGenerate()?'参加人数が回復しました。残りの対戦表を再生成できます。':`参加人数が不足しています（${S.mode==='d'?4:2}人以上必要）。予定ラウンド数は保持しています。`}</span><button class="pri" onclick="resumeRemaining()" ${canGenerate()?'':'disabled'}>残りの対戦表を再生成</button></div>`:'')+
+    `<div class="card"><b>対戦表を作る</b>${drawOptions()}<hr><div class="row"><label>作成する対戦数 <input type="number" id="bn" min="1" max="100" style="width:4em" value="${S.bn}"></label><button class="pri" onclick="runGeneration(()=>gen($('#bn').value))" ${remaining?'disabled':''}>${T?'さらに追加':'一括作成'}</button></div><span class="mu">入れ替えたい人の名前をそれぞれタップしてください（コート間・休憩との入れ替えも可）</span></div>`+
+    (T?`<div class="card">${more?`<button onclick="runGeneration(redo)">第${S.cur+2}戦以降を作り直す</button>`:''}<details ${dopen?'open':''} ontoggle="dopen=this.open"><summary>離脱・復帰の切り替え${more?`（「次 ▶」を押すと、次の戦から反映されます）`:''}</summary>${E.map(p=>`<div class="pl${p.on?'':' off'}"><label><input type="checkbox" ${p.on?'checked':''} onchange="tog(${p.id})"> ${esc(p.n)}</label></div>`).join('')}</details></div>`:'')+((T||remaining)?`<div class="card"><button onclick="resetR()">対戦表を削除</button></div>`:'');
   };
   const ve=()=>{
     const opts=sortP(S.players.filter(p=>p.e)).map(p=>`<option value="${p.id}">${esc(p.n)}</option>`).join('');
