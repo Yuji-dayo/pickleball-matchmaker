@@ -1478,6 +1478,7 @@ function syncRosterSex(){
   if(label)label.classList.toggle('roster-sex-off',tagged);
   if(note)note.textContent=tagged?'入力欄の性別を使用します。性別の記載がない行は「未設定」で登録されます。':'複数の名前を入力した場合、ここで選んだ性別が全員に適用されます。';
 }
+const rosterFull=()=>S.players.filter(p=>!p.g).length>=256;
 function addP(){
   const ls=parseRosterInput($('#pn').value),keep=[],dn=[];
   const tagged=ls.some(p=>p.tagged),common=tagged?'u':$('#psx').value;
@@ -1486,7 +1487,7 @@ function addP(){
   for(const v of ls){
     const name=v.name,sex=v.tagged?v.sex:common,k=dkey(name);
     if(seen.has(k)){keep.push(v.raw);dn.push(name);continue}
-    if(S.players.length>=256){full=true;keep.push(v.raw);continue}
+    if(rosterFull()){full=true;keep.push(v.raw);continue}
     seen.add(k);S.players.push({id:S.nid++,n:name,sex,on:true,e:false});
   }
   save();render();
@@ -1577,13 +1578,13 @@ function entAll(){
   S.players.forEach(p=>{if(!p.g&&hit(p,k)){p.e=true;p.on=true}});
   mark();save();refresh();
 }
-function regG(id){const p=S.players.find(p=>p.id==id);p.g=false;save();refresh()}
+function regG(id){const p=S.players.find(p=>p.id==id);if(p.g&&rosterFull())return msg('256人までです');p.g=false;save();refresh()}
 function addSpot(){
   const v=$('#sn').value.trim(),reg=$('#sr').checked;
   if(!v)return;
   const ex=S.players.find(p=>dkey(p.n)==dkey(v));
   if(ex)return msg('同じ名前の人がすでにいます。名簿の人なら、検索から選んでください。別の人なら、違う名前で追加してください');
-  if(S.players.length>=256)return msg('256人までです');
+  if(reg&&rosterFull())return msg('256人までです');
   S.players.push({id:S.nid++,n:v,sex:$("#ssx").value,on:true,e:true,g:!reg});
   mark();save();$('#sn').value='';refresh();$('#sn').focus();
 }
@@ -1633,6 +1634,7 @@ function saveEdit(id,reg){
   const p=S.players.find(p=>p.id==id),v=$('#en').value.trim();
   if(!v)return msg('名前を入力してください');
   if(S.players.some(x=>x.id!=id&&dkey(x.n)==dkey(v)))return msg('同じ名前の人がすでにいます。違う名前にしてください');
+  if(reg&&p.g&&rosterFull())return msg('256人までです');
   p.n=v;if(p.sex!==$("#esx").value){p.sex=$("#esx").value;mark()}delete p.y;delete p.l;if(reg)p.g=false;const warning=enforcePreference();save();closeAdd();if(warning)msg(warning);
 }
 function showTerms(){
@@ -1688,7 +1690,7 @@ function render(){
   };
   const v1=()=>`<div class="card"><textarea id="pn" rows="4" placeholder="名前を入力。複数の場合は、1行に1人。" oninput="syncRosterSex()"></textarea><label id="psxLabel">性別 ${sexSelect("psx")}</label><span class="mu" id="psxNote">複数の名前を入力した場合、ここで選んだ性別が全員に適用されます。</span><span class="mu">個別に設定する場合は、各行に「名前＋タブ＋男性／女性／未設定」を入力してください。性別付きの行がある場合、上の性別選択は無効になります。</span><button class="pri" onclick="addP()">追加</button></div>
     <div class="card"><button onclick="openBK()">名簿のバックアップ（書き出し）</button></div>
-    <div class="card"><b>名簿 ${S.players.filter(p=>!p.g).length}人（全体 ${S.players.length} / 256）</b>
+    <div class="card"><b>名簿 ${S.players.filter(p=>!p.g).length}人（全体 ${S.players.filter(p=>!p.g).length} / 256）</b>
     <input id="rq" placeholder="名簿を検索" value="${esc(rq)}" oninput="rq=this.value;renderRL()"><span class="mu" id="rcnt"></span><span class="mu" id="rosterSelectedCount"></span><div class="row"><button class="sm roster-danger" id="rosterDeleteSelected" onclick="deleteSelectedRoster()">選択した人を一括削除</button><button class="sm" id="rosterClearSelection" onclick="clearRosterSelection()">選択解除</button><button class="sm roster-danger" id="rosterDeleteAll" onclick="deleteAllRoster()">全削除</button></div><span class="mu">エントリー中で対戦表に名前がある人（休憩者を含む）は削除できません。帰宅済みの人は通常どおり削除できます。全削除は検索に関係なく名簿全員が対象で、対戦表がある間は実行できません。</span><div id="rlist" class="g2"></div></div>`;
   const seg=(k,ls)=>`<div class="seg">${ls.map((l,i)=>`<button class="${S[k]==i?'on':''}" onclick="S.${k}=${i};applyView();save();render()">${l}</button>`).join('')}</div>`;
   const v2=()=>{
