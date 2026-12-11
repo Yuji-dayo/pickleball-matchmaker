@@ -60,6 +60,14 @@ button:disabled,select:disabled{opacity:.4;cursor:not-allowed}
 .rest .chip{width:auto;padding:.2em .6em;font-size:calc(clamp(16px,2.2vw,34px)*var(--sc))}
 .pl{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:.25em 0;border-bottom:1px solid var(--bd);flex-wrap:wrap}.pl.off{opacity:.5}
 .pl label{flex:1}
+/* Entry-only layout: keep names and gender together, with controls able to wrap. */
+.entry-person{display:flex;align-items:center;gap:.4em;flex:1 1 8em;min-width:0;flex-wrap:wrap}
+.entry-person label{display:flex;align-items:center;gap:.35em;min-width:0;overflow-wrap:anywhere}
+.entry-person label input{flex:none}
+.entry-person .entry-sex{white-space:nowrap;flex:none}
+.entry-actions{display:flex;align-items:center;justify-content:flex-end;gap:.35em;flex-wrap:wrap;margin-left:auto}
+.entry-actions button,.entry-actions .mu{white-space:nowrap}
+@media (max-width:560px){.entry-guest .entry-person{flex-basis:100%}}
 .seg{display:flex;gap:6px}.seg button{flex:1}
 textarea{width:100%;box-sizing:border-box}
 hr{border:0;border-top:1px solid var(--bd);width:100%}
@@ -1583,9 +1591,14 @@ function addSpot(){
   const v=$('#sn').value.trim(),reg=$('#sr').checked;
   if(!v)return;
   const ex=S.players.find(p=>dkey(p.n)==dkey(v));
-  if(ex)return msg('同じ名前の人がすでにいます。名簿の人なら、検索から選んでください。別の人なら、違う名前で追加してください');
+  if(ex&&(!ex.g||ex.e))return msg('同じ名前の人がすでにいます。名簿の人なら、検索から選んでください。別の人なら、違う名前で追加してください');
   if(reg&&rosterFull())return msg('256人までです');
-  S.players.push({id:S.nid++,n:v,sex:$("#ssx").value,on:true,e:true,g:!reg});
+  const sex=$('#ssx').value;
+  if(ex){
+    // A returning guest keeps the same ID, completed matches and rest history.
+    if(sex==='m'||sex==='f')ex.sex=sex;
+    ex.e=true;ex.on=true;if(reg)ex.g=false;
+  }else S.players.push({id:S.nid++,n:v,sex,on:true,e:true,g:!reg});
   mark();save();$('#sn').value='';refresh();$('#sn').focus();
 }
 function openAdd(){
@@ -1614,7 +1627,7 @@ function renderPL(){
   const E=sortP(S.players.filter(p=>p.e)),st=stats(S.cur+1);
   const active=E.filter(p=>p.on),male=active.filter(p=>p.sex==='m').length,female=active.filter(p=>p.sex==='f').length,unknown=active.length-male-female;
   el.innerHTML=`<div class="row"><b style="font-size:1.1em">エントリー ${E.length}人（参加中 ${active.length}人）</b></div><div class="entry-sex-count" aria-label="参加中の性別内訳"><span>男性 ${male}人</span><span>／</span><span>女性 ${female}人</span><span>／</span><span>未設定 ${unknown}人</span></div><span class="mu">チェックを外す＝一時離脱（トイレ・休憩など）／「帰宅」＝戻らない</span>`+'<div class="g2">'+
-    (E.map(p=>`<div class="pl${p.on?'':' off'}"><label><input type="checkbox" ${p.on?'checked':''} onchange="tog(${p.id})"> ${esc(p.n)}${p.g?' <span class="mu">（スポット）</span>':''}${p.on?'':' <span class="mu">（離脱中）</span>'}</label><span class="mu">${st.G[p.id]||0}試合・休${st.R[p.id]||0}</span>${p.g?`<button class="sm" onclick="openEdit(${p.id},true)">名簿に登録</button>`:''}<button class="sm" onclick="leave(${p.id})">帰宅</button></div>`).join('')||'<span class="mu">まだエントリーがありません。下の「参加者を追加」から追加してください</span>')+'</div>';
+    (E.map(p=>`<div class="pl${p.on?'':' off'}${p.g?' entry-guest':''}"><div class="entry-person"><label><input type="checkbox" ${p.on?'checked':''} onchange="tog(${p.id})"><span>${esc(p.n)}${p.g?' <span class="mu">（スポット）</span>':''}${p.on?'':' <span class="mu">（離脱中）</span>'}</span></label>${p.g?`<button class="sm entry-sex" aria-label="${esc(p.n)}の性別変更（${sexLabel(p.sex)}）" onclick="openGuestSex(${p.id})">${sexLabel(p.sex)} ▾</button>`:`<span class="mu entry-sex">${sexLabel(p.sex)}</span>`}</div><div class="entry-actions"><span class="mu">${st.G[p.id]||0}試合・休${st.R[p.id]||0}</span>${p.g?`<button class="sm" onclick="openEdit(${p.id},true)">名簿に登録</button>`:''}<button class="sm" onclick="leave(${p.id})">帰宅</button></div></div>`).join('')||'<span class="mu">まだエントリーがありません。下の「参加者を追加」から追加してください</span>')+'</div>';
 }
 
 function renderRL(){
@@ -1623,6 +1636,16 @@ function renderRL(){
   if(c)c.innerHTML=k?`${m.length}人を表示`:'';
   el.innerHTML=m.map(p=>`<div class="pl"><label class="roster-check"><input type="checkbox" data-roster-id="${p.id}" ${rosterSelected.has(p.id)?'checked':''} onchange="selectRoster(${p.id},this.checked)"><span>${esc(p.n)} <span class="mu">${sexLabel(p.sex)}</span></span></label><span><button class="sm" onclick="openEdit(${p.id})">修正</button> <button class="sm" onclick="delP(${p.id})">削除</button></span></div>`).join('')||'<span class="mu">該当する人がいません</span>';
   updateRosterSelection();
+}
+function openGuestSex(id){
+  const p=S.players.find(p=>p.id===id&&p.g&&p.e);if(!p)return;
+  $('#modal').innerHTML=`<div class="ov" onclick="if(event.target==this)closeAdd()"><div class="pop"><div class="row"><b style="font-size:1.2em">性別変更</b><button onclick="closeAdd()">閉じる</button></div><b>${esc(p.n)}</b><label>性別 ${sexSelect('gsx',p.sex)}</label><button class="pri" onclick="saveGuestSex(${id})">保存</button></div></div>`;
+}
+function saveGuestSex(id){
+  const p=S.players.find(p=>p.id===id&&p.g&&p.e),sex=$('#gsx')?.value;
+  if(!p||!['u','m','f'].includes(sex))return;
+  if(p.sex!==sex){p.sex=sex;mark();}
+  const warning=enforcePreference();save();closeAdd();if(warning)msg(warning);
 }
 function openEdit(id,reg){
   const p=S.players.find(p=>p.id==id);
